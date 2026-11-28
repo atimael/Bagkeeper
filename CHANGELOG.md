@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Search: matching items now glow white and pulse, all in step, so they're easy to spot.
+- Empty slots are split by bag type: a quiver's or ammo pouch's free slots show as "Empty · Ammo", the crafting bag's as "Empty · Reagents", and so on, since only that kind of item fits there.
+- The free count in the footer now counts only regular bags, so it reads 0 when the game says your inventory is full.
 
 ## 0.1.2
 

@@ -263,6 +263,27 @@ local function EmptyEntry(bag, slot)
     return { bag = bag, slot = slot, cat = "empty", empty = true, lname = "" }
 end
 
+-- A bag type: 0 for general bags, "reagent" for the crafting bag, otherwise the special bag's
+-- family flags (what it can hold). Only those items fit in its free slots.
+local FAMILY_NAMES = {
+    { 1, "Ammo" }, { 2, "Ammo" }, { 4, "Soul Shards" }, { 8, "Leatherworking" }, { 16, "Inscription" },
+    { 32, "Herbs" }, { 64, "Enchanting" }, { 128, "Engineering" }, { 512, "Gems" }, { 1024, "Mining" },
+}
+local function FamilyName(key)
+    if key == 0 or key == nil then return nil end
+    if key == "reagent" then return "Reagents" end
+    if type(key) == "number" then
+        for _, f in ipairs(FAMILY_NAMES) do
+            if floor(key / f[1]) % 2 == 1 then return f[2] end
+        end
+    end
+    return "Special"
+end
+-- general bags first, then special bags, the crafting bag last
+local function FamilyRank(key)
+    return key == "reagent" and 1e9 or tonumber(key) or 0
+end
+
 -- a category the settings turned off folds into Miscellaneous
 local function On(key) return not db.catOff[key] end
 local function Shown(cat) return (cat ~= "empty" and CATEGORY_LABEL[cat] and On(cat)) and cat or "misc" end
@@ -324,6 +345,7 @@ end
 local function CollectLive(bagList)
     local groups, emptyList, tiles, byKey = NewGroups(), {}, {}, {}
     local free, total, cells, ready = 0, 0, 0, true
+    local mainFree, mainTotal = 0, 0   -- general bags only: what any item can go into
     for _, bag in ipairs(bagList) do
         local slots = SlotCount(bag)
         cells = cells + slots
@@ -335,6 +357,8 @@ local function CollectLive(bagList)
             if invSlot and GetInventoryItemID("player", invSlot) then ready = false end
         end
         if bag ~= KEYRING then total = total + slots end
+        local general = bag ~= KEYRING and bag ~= REAGENT and (family or 0) == 0
+        if general then mainTotal = mainTotal + slots end
         for slot = 1, slots do
             local info = C_Container.GetContainerItemInfo(bag, slot)
             if info and info.itemID then
@@ -348,10 +372,11 @@ local function CollectLive(bagList)
             end
             if bag ~= KEYRING and not (info and info.itemID) then
                 free = free + 1
-                local e = EmptyEntry(bag, slot)
-                e.live = true
-                emptyList[#emptyList + 1] = e
                 local key = bag == REAGENT and "reagent" or (family or 0)
+                local e = EmptyEntry(bag, slot)
+                e.live, e.family = true, key
+                emptyList[#emptyList + 1] = e
+                if general then mainFree = mainFree + 1 end
                 local g = byKey[key]
                 if not g then
                     g = { bag = bag, slot = slot, count = 0, key = key }
@@ -364,13 +389,9 @@ local function CollectLive(bagList)
         if bag ~= KEYRING and slots > 0 and reported ~= free - before then ready = false end
     end
     -- the general bags' free space first, then special bags, the crafting bag last
-    sort(tiles, function(a, b)
-        local ka = a.key == "reagent" and 1e9 or a.key
-        local kb = b.key == "reagent" and 1e9 or b.key
-        return ka < kb
-    end)
+    sort(tiles, function(a, b) return FamilyRank(a.key) < FamilyRank(b.key) end)
     return { groups = groups, emptyList = emptyList, tiles = tiles, free = free, total = total, cells = cells,
-             live = true, ready = ready and total > 0 }
+             mainFree = mainFree, mainTotal = mainTotal, live = true, ready = ready and total > 0 }
 end
 
 --------------------------------------------------
@@ -1078,9 +1099,13 @@ function View:MarkSeen(data)
 end
 
 function View:RefreshFooter(data)
+    -- the general bags' free space: special bags (a quiver, a herb bag...) take only their own kind of
+    -- item, so counting them would show room the game won't use for loot
     local free = self.footer.free
-    free:SetText(data.total > 0 and ("%d / %d free"):format(data.free, data.total) or "")
-    if data.total > 0 and data.free == 0 then free:SetTextColor(1, 0.3, 0.25)
+    local nFree, nTotal = data.mainFree or data.free, data.mainTotal or data.total
+    if nTotal == 0 then nFree, nTotal = data.free, data.total end
+    free:SetText(nTotal > 0 and ("%d / %d free"):format(nFree, nTotal) or "")
+    if nTotal > 0 and nFree == 0 then free:SetTextColor(1, 0.3, 0.25)
     else free:SetTextColor(P.warmGrey[1], P.warmGrey[2], P.warmGrey[3]) end
     self:UpdateFooter()
 end
@@ -1162,7 +1187,22 @@ function View:Layout(warm)
         end
     end
     if db.emptyEach and #data.emptyList > 0 then
-        runs[#runs + 1] = { label = "Empty", list = data.emptyList, quiet = true }
+        -- one run per bag type, since a special bag's free slots take only its own kind of item
+        local byFamily, order = {}, {}
+        for _, e in ipairs(data.emptyList) do
+            local k = e.family or 0
+            if not byFamily[k] then
+                byFamily[k] = {}
+                order[#order + 1] = k
+            end
+            tinsert(byFamily[k], e)
+        end
+        sort(order, function(a, b) return FamilyRank(a) < FamilyRank(b) end)
+        for _, k in ipairs(order) do
+            local name = FamilyName(k)
+            runs[#runs + 1] = { label = name and ("Empty \194\183 " .. name) or "Empty", list = byFamily[k],
+                quiet = true }
+        end
     end
 
     -- where everything goes: items flow left to right; a category starts after a gap (or on its own
@@ -1193,8 +1233,9 @@ function View:Layout(warm)
         local nameW = NameWidth(run.full)
         if x > 0 then
             -- the next category goes beside this one only if its name fits there too; empty slots
-            -- always start on a row of their own, below the items
-            if db.newRow or run.quiet or x + m.CG + max(S, nameW) > width + 0.5 then NextRow()
+            -- always start on a row of their own, below the items (one bag type's beside another's)
+            local afterEmpty = ri > 1 and runs[ri - 1].quiet
+            if db.newRow or (run.quiet and not afterEmpty) or x + m.CG + max(S, nameW) > width + 0.5 then NextRow()
             else x = x + m.CG end
         end
         local seg
@@ -1336,7 +1377,8 @@ function View:Layout(warm)
                 self:FillButton(b, nil, { live = data.live })
                 b.bagkeeperFamily = g.key
                 b.bagkeeperFreeCount = g.count
-                b.bagkeeperFreeLabel = g.key == 0 and "Free slots" or g.key == "reagent" and "Crafting bag" or "Special bag"
+                b.bagkeeperFreeLabel = g.key == 0 and "Free slots" or g.key == "reagent" and "Crafting bag"
+                    or (FamilyName(g.key) .. " bag")
                 b.bagkeeperFree:SetText(g.count)
                 b.bagkeeperFree:Show()
                 self.shownTiles[#self.shownTiles + 1] = b
@@ -1720,7 +1762,8 @@ local function ReadBank()
             }
         end
     end
-    db.banks[key] = { time = time(), free = data.free, total = data.total, items = items, tiles = data.tiles }
+    db.banks[key] = { time = time(), free = data.free, total = data.total, items = items, tiles = data.tiles,
+                      mainFree = data.mainFree, mainTotal = data.mainTotal }
     return data
 end
 
@@ -1774,11 +1817,21 @@ local function BuildBankWindow()
         end
         data.free = saved.free or max(0, (saved.total or 0) - occupied)
         data.total = max(saved.total or 0, occupied + data.free)
-        for i = 1, data.free do data.emptyList[i] = EmptyEntry(0, i) end
         data.cells = data.total
         data.ready = data.total > 0 and data.total == occupied + data.free
         -- Older copies have only the total free count; the next visit records the bag types.
         data.tiles = saved.tiles or (data.free > 0 and { { key = 0, count = data.free } } or {})
+        data.mainFree, data.mainTotal = saved.mainFree, saved.mainTotal
+        -- the empty slots, grouped by bag type as they were at the banker
+        local n = 0
+        for _, t in ipairs(data.tiles) do
+            for _ = 1, min(t.count or 0, data.free - n) do
+                n = n + 1
+                data.emptyList[n] = EmptyEntry(0, n)
+                data.emptyList[n].family = t.key
+            end
+        end
+        for i = n + 1, data.free do data.emptyList[i] = EmptyEntry(0, i) end
         return data
     end
 
