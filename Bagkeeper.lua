@@ -166,9 +166,11 @@ local function LoadDB()
     db.rows, db.rowsKey, db.bankWindow.rows, db.bankWindow.rowsKey = nil, nil, nil, nil
 end
 
+-- WoW Forever reports an empty realm name, so the key is then "Name-". Without a key there is no
+-- saved bank and no new-item baseline, so only a missing character name gives none.
 local function CharacterKey()
-    local name, realm = UnitName("player"), GetRealmName()
-    if name and realm and realm ~= "" then return name .. "-" .. realm end
+    local name = UnitName("player")
+    if name and name ~= "" and name ~= UNKNOWNOBJECT then return name .. "-" .. (GetRealmName() or "") end
 end
 
 --------------------------------------------------
