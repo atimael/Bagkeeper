@@ -1237,39 +1237,53 @@ function View:Layout(warm)
         measure:SetText(text)
         return min(width, ceil(measure:GetStringWidth()) + inset * 2 + 2)
     end
-    local places, segs, rowTop = {}, {}, { [0] = 0 }
+    -- rowTop: each row's top; rowLab: its tag strip, L, or 0 on a row that only continues the box
+    -- above it
+    local places, segs, rowTop, rowLab = {}, {}, { [0] = 0 }, { [0] = L }
     local x, row = 0, 0
-    -- every row break gets the category gap, so categories are as far apart vertically as they
-    -- are side by side (a category wrapping onto the next row ends up under another one)
-    local function NextRow()
-        rowTop[row + 1] = rowTop[row] + m.rowH + m.CG
+    -- A row break between categories gets the category gap, so they are as far apart down as
+    -- across. A category that fills its rows from the left edge goes on in the same box instead.
+    local function NextRow(gap, lab)
+        rowTop[row + 1] = rowTop[row] + rowLab[row] + S + G + (gap and m.CG or 0)
         x, row = 0, row + 1
+        rowLab[row] = lab or L
     end
+    local afterBox = false   -- the last category was a box of several rows
     for ri, run in ipairs(runs) do
         run.full = run.label .. " |cff8f8275" .. #run.list .. "|r"
         local nameW = NameWidth(run.full)
         if x > 0 then
             -- the next category goes beside this one only if its name fits there too; empty slots
-            -- always start on a row of their own, below the items (one bag type's beside another's)
+            -- always start on a row of their own, below the items (one bag type's beside another's);
+            -- nothing goes beside a box of several rows, it would sit inside the box
             local afterEmpty = ri > 1 and runs[ri - 1].quiet
-            if db.newRow or (run.quiet and not afterEmpty) or x + m.CG + max(S, nameW) > width + 0.5 then NextRow()
+            if db.newRow or afterBox or (run.quiet and not afterEmpty)
+                or x + m.CG + max(S, nameW) > width + 0.5 then NextRow(true)
             else x = x + m.CG end
         end
         local seg
         for i, e in ipairs(run.list) do
             if x + S > width + 0.5 then
-                NextRow()
-                seg = nil
+                if seg and seg.x1 == 0 then
+                    -- the box began at the left edge: its next row goes straight below, in the box
+                    NextRow(false, 0)
+                    seg.lastRow = row
+                else
+                    -- it began beside another category, so this row sits under that one
+                    NextRow(true)
+                    seg = nil
+                end
             end
             if not seg then
-                seg = { run = run, ri = ri, row = row, x1 = x, first = i == 1 }
+                seg = { run = run, ri = ri, row = row, lastRow = row, x1 = x, x2 = x, first = i == 1 }
                 seg.nameW = seg.first and nameW or NameWidth(run.label)
                 segs[#segs + 1] = seg
             end
-            seg.x2 = x + S
+            seg.x2 = max(seg.x2, x + S)
             places[#places + 1] = { e = e, x = x, row = row }
             x = x + step
         end
+        afterBox = seg ~= nil and seg.lastRow > seg.row
         -- widen a short stretch to its name; the next category starts after it
         if seg and seg.x2 - seg.x1 < seg.nameW then
             seg.x2 = min(width, seg.x1 + seg.nameW)
@@ -1280,9 +1294,10 @@ function View:Layout(warm)
     -- The grid's height: what this layout needs, and at least room for every slot. It only grows
     -- while the bags and the layout settings stay the same (saved), so items moving in and out
     -- never make the window jump; it fits itself again when a setting or the bag slots change.
-    local usedH = #places > 0 and rowTop[row] + m.rowH - G or 0
+    local function RowBottom(r) return rowTop[r] + rowLab[r] + S end
+    local usedH = #places > 0 and RowBottom(row) or 0
     local gridH = max(usedH, (self.minRows or 1) * m.rowH - G, ceil(data.cells / cols) * m.rowH - G)
-    local key = table.concat({ data.cells, cols, S, G, m.CG, L, db.newRow and 1 or 0, db.emptyEach and 1 or 0,
+    local key = table.concat({ "b", data.cells, cols, S, G, m.CG, L, db.newRow and 1 or 0, db.emptyEach and 1 or 0,
         db.groupStyle }, ":")
     if self.cfg.gridKey == key and type(self.cfg.gridH) == "number" then gridH = max(gridH, self.cfg.gridH) end
     self.cfg.gridH, self.cfg.gridKey = gridH, key
@@ -1310,6 +1325,7 @@ function View:Layout(warm)
     for si, seg in ipairs(segs) do
         local y = rowTop[seg.row]
         local w = seg.x2 - seg.x1
+        local h = RowBottom(seg.lastRow) - y
         local quiet = seg.run.quiet
         -- the tag: name and count where the category begins, the name in grey where it continues
         local t = self:Tag(si)
@@ -1329,7 +1345,7 @@ function View:Layout(warm)
         t:Show()
 
         if style == "cards" then
-            PlaceCard(self:Card(si), self.grid, seg.x1 - 2, y - 1, w + 4, L + S + 3,
+            PlaceCard(self:Card(si), self.grid, seg.x1 - 2, y - 1, w + 4, h + 3,
                 cardFill, quiet and 0.2 or 0.45, sepC, quiet and 0.25 or 0.6)
         elseif style == "lines" then
             -- from just past the name to the stretch's end, at the name's middle
@@ -1347,7 +1363,7 @@ function View:Layout(warm)
             -- a line between two categories sharing a row
             local s = self:Separator(si)
             s:SetColorTexture(sepC[1], sepC[2], sepC[3], 0.85)
-            s:SetSize(2, L + S)
+            s:SetSize(2, h)
             s:ClearAllPoints()
             s:SetPoint("TOPLEFT", self.grid, "TOPLEFT", seg.x1 - (m.CG + G) / 2 - 1, -y)
             s:Show()
@@ -1362,7 +1378,7 @@ function View:Layout(warm)
         if b then
             b:SetScale(scale)
             b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", self.grid, "TOPLEFT", p.x / scale, -(rowTop[p.row] + L) / scale)
+            b:SetPoint("TOPLEFT", self.grid, "TOPLEFT", p.x / scale, -(rowTop[p.row] + rowLab[p.row]) / scale)
             b.bagkeeperFreeCount = nil
             b.bagkeeperFree:Hide()
             b:Show()

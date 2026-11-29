@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A category that starts at the left edge and runs over several rows now stays in one box, with no gap or repeated name between its rows.
 - Junk items show the gold coin in the corner, as in the default bags, and always, not only at a merchant.
 
 ## 0.1.3
