@@ -445,6 +445,20 @@ local function SkinButton(b)
     free:SetTextColor(P.bronze5[1], P.bronze5[2], P.bronze5[3])
     free:Hide()
     b.bagkeeperFree = free
+    -- Junk: the gold coin in the corner, as the default bags show it, but always (theirs only while
+    -- a merchant is open). On its own level so the rim never covers it.
+    local marks = CreateFrame("Frame", nil, ov)
+    marks:SetAllPoints()
+    marks:SetFrameLevel(ov:GetFrameLevel() + 3)
+    local junk = marks:CreateTexture(nil, "OVERLAY")
+    junk:SetPoint("TOPLEFT", 1, -1)
+    junk:SetAtlas("bags-junkcoin", true)
+    if not junk:GetAtlas() then
+        junk:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
+        junk:SetSize(14, 14)
+    end
+    junk:Hide()
+    b.bagkeeperJunk = junk
     -- New items: a soft pink glow that breathes, until the window closes. Pink is no item quality,
     -- quest or junk colour, so it never reads as one.
     local glow = ov:CreateTexture(nil, "OVERLAY", nil, 2)
@@ -622,6 +636,7 @@ local function Dress(b, info, entry)
         b.bagkeeperRim:SetBackdropBorderColor(r, g, bl, a)
     end
     ItemLevelText(b, entry)
+    b.bagkeeperJunk:SetShown(info and info.quality == 0 and not info.hasNoValue or false)
     local isNew = entry and entry.isNew or false
     b.bagkeeperNew:SetShown(isNew)
     if isNew then

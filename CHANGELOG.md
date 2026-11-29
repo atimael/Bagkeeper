@@ -1,5 +1,9 @@
 # Bagkeeper
 
+## Unreleased
+
+- Junk items show the gold coin in the corner, as in the default bags, and always, not only at a merchant.
+
 ## 0.1.3
 
 - Fixed: new items never glowed and the saved bank was never stored, because WoW Forever reports an empty realm name. Both work again.
