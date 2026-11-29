@@ -1,6 +1,6 @@
 # Bagkeeper
 
-## Unreleased
+## 0.1.3
 
 - Fixed: new items never glowed and the saved bank was never stored, because WoW Forever reports an empty realm name. Both work again.
 - Search: matching items now glow white and pulse, all in step, so they're easy to spot.
