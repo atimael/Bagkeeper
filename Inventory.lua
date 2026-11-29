@@ -12,21 +12,25 @@ function inventory.InSet(entry)
         local ok, member = pcall(C_Container.GetContainerItemEquipmentSetInfo, entry.bag, entry.slot)
         entry.inSet = ok and not (issecretvalue and issecretvalue(member)) and member == true
     end
-    return entry.inSet == true
+    return entry.inSet == true or inventory.SetName(entry) ~= nil
 end
 
 function inventory.Upgrade(entry)
     if entry.upgrade == nil and entry.info and entry.info.hyperlink and (entry.classID == 2 or entry.classID == 4) then
-        local link = entry.info.hyperlink
-        if SimpleItemLevel and SimpleItemLevel.API and SimpleItemLevel.API.ItemIsUpgrade then
-            entry.upgrade = SimpleItemLevel.API.ItemIsUpgrade(link)
-        elseif PawnShouldItemLinkHaveUpgradeArrow then entry.upgrade = PawnShouldItemLinkHaveUpgradeArrow(link, false) end
+        entry.upgrade = inventory.ProviderUpgrade(entry)
     end
     return entry.upgrade == true
 end
 
 local function Test(entry, term)
     local info = entry.info or {}
+    local literal = term:sub(1,1) == "#" and term:sub(2) or term
+    if literal == "junk" then return inventory.IsJunk(entry) end
+    if literal == "hearthstone" then return info.itemID == 6948 end
+    if literal == "reagent" and (entry.classID == 5 or (C_Item.GetItemInfo and info.hyperlink and select(17,C_Item.GetItemInfo(info.hyperlink)))) then return true end
+    if literal == "weapon" then return entry.classID == 2 end
+    if literal == "armor" then return entry.classID == 4 end
+    if literal == "keyring" then return entry.bag ~= nil and entry.bag == Enum.BagIndex.Keyring end
     local key, value = term:match("^(%a+):(.+)$")
     if key == "id" then return info.itemID == tonumber(value) end
     if key == "bag" then return entry.bag == tonumber(value) end
@@ -55,7 +59,7 @@ local function Test(entry, term)
     end
     if entry.lname:find(term, 1, true) or lower(entry.label or ""):find(term, 1, true) then return true end
     if entry.empty or not info.itemID then return false end
-    if qualities[info.quality] == term or entry.itemType == term or entry.subType == term then return true end
+    if qualities[info.quality] == literal or entry.itemType == literal or entry.subType == literal then return true end
     local search = Syndicator and Syndicator.Search
     if search and search.CheckItem and search.GetBaseInfo and info.hyperlink then
         if not entry.searchInfo then
@@ -68,35 +72,64 @@ local function Test(entry, term)
     return false
 end
 
--- Compile once for the whole grid. Each alternative contains terms that must all match.
+-- Parse once per query. Unknown item data remains pending through boolean operators.
 function inventory.Compile(query)
-    local groups = {}
-    for alternative in lower(query):gmatch("[^|]+") do
-        local terms = {}
-        for raw in alternative:gmatch("[^&]+") do
-            local word = inventory.Trim(raw)
-            local negate = word:sub(1, 1) == "!"
-            if negate then word = inventory.Trim(word:sub(2)) end
-            if word ~= "" then terms[#terms + 1] = { word, negate } end
-        end
-        if #terms > 0 then groups[#groups + 1] = terms end
+    local text = lower(query or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|hitem:(%d+)[^|]*|h%b[]|h", "id:%1"):gsub("|r", "")
+    local tokens = {}
+    local offset = 1
+    while offset <= #text do
+        local a = text:find("[!&|()]", offset)
+        local word = inventory.Trim(text:sub(offset, a and a-1 or #text))
+        if word ~= "" then tokens[#tokens+1] = {word} end
+        if not a then break end
+        tokens[#tokens+1] = text:sub(a,a)
+        offset = a+1
     end
-    return function(entry)
-        local pending = false
-        for _, terms in ipairs(groups) do
-            local matched, waiting = true, false
-            for _, term in ipairs(terms) do
-                local result = Test(entry, term[1])
-                if result == nil then waiting = true
-                elseif (not not result) == term[2] then matched = false break end
-            end
-            if matched then
-                if not waiting then return true end
-                pending = true
-            end
+    local index, invalid = 1, false
+    local expression
+    local function Unary(depth)
+        local token = tokens[index]
+        index = index+1
+        if depth > 64 then invalid = true; return end
+        if token == "!" then return {"!",Unary(depth+1)} end
+        if token == "(" then
+            local group = expression(1,depth+1)
+            if tokens[index] ~= ")" then invalid = true else index=index+1 end
+            return group
         end
-        if not pending then return false end
+        if type(token) == "table" then return {"term",token[1]} end
+        invalid = true
     end
+    local precedence = {["|"]=1, ["&"]=2}
+    expression = function(minimum,depth)
+        local node = Unary(depth)
+        while (precedence[tokens[index]] or 0) >= minimum do
+            local op = tokens[index]
+            index = index+1
+            node = {op,node,expression(precedence[op]+1,depth)}
+        end
+        return node
+    end
+    if #tokens > 512 then return function() return false end end
+    local tree = expression(1,0)
+    if invalid or tokens[index] then return function() return false end end
+    local function Matches(node,entry)
+        local op = node[1]
+        if op == "term" then return Test(entry,node[2]) end
+        local left = Matches(node[2],entry)
+        if op == "!" then if left ~= nil then return not left end; return end
+        if op == "&" and left == false then return false end
+        if op == "|" and left then return true end
+        local right = Matches(node[3],entry)
+        if op == "&" then
+            if right == false then return false end
+            if left and right then return true end
+        else
+            if right then return true end
+            if left == false and right == false then return false end
+        end
+    end
+    return function(entry) return Matches(tree,entry) end
 end
 
 function inventory.Classify(entry, rules)
@@ -211,13 +244,14 @@ function inventory.Sources(db)
         end
     end
     local api = Syndicator and Syndicator.API
-    local recorded = {}
+    local recorded, providerGuilds = {}, {}
     if api and api.IsReady() then
         for _, owner in ipairs(api.GetAllCharacters()) do
             local record = api.GetCharacter(owner)
             local visible = Shown(record, "inventory")
             recorded[owner] = {
                 hidden = not visible,
+                equipped=record and record.equipped, mail=record and record.mail, auctions=record and record.auctions,
                 bags = visible and record.bags and next(record.bags) ~= nil,
                 bank = visible and ((record.bankTabs and next(record.bankTabs)) or (record.bank and next(record.bank))) ~= nil,
             }
@@ -232,15 +266,24 @@ function inventory.Sources(db)
             end
         end
         for _, guild in ipairs(api.GetAllGuilds()) do
+            providerGuilds[guild] = true
             local record = api.GetGuild(guild)
             if Shown(record, "inventory") then Tabs(guild, "Guild bank", record.bank) end
         end
         local warband = api.GetWarband and api.GetWarband()
         if warband and (not warband.details or warband.details.inventory ~= false) then Tabs("Warband", "Bank tab", warband.bank) end
     end
+    for owner, guild in pairs(db.guilds or {}) do
+        if not providerGuilds[owner] then
+            for i, tab in pairs(guild.tabs) do Add(owner, "Guild bank " .. i .. " · " .. tab.name, {tab.slots}) end
+        end
+    end
     for owner, record in pairs(db.characters) do
         local name = record.providerName or owner
         local provider = recorded[name]
+        for key,label in pairs({equipped="Equipment", mail="Mailbox", auctions="Auctions"}) do
+            if record[key] and not (provider and (provider.hidden or provider[key])) then Add(name,label,{record[key]}) end
+        end
         if record.bags and not (provider and (provider.hidden or provider.bags)) then
             Add(name, "Bags", { record.bags.items })
         end
@@ -260,7 +303,7 @@ end
 function inventory.ArchiveEntries(sources, selected)
     local out = {}
     for _, source in ipairs(sources) do
-        if not selected or (source.owner == selected.owner and source.location == selected.location) then
+        if not selected or (source.owner == selected.owner and (not selected.location or source.location == selected.location)) then
             for _, list in ipairs(source.lists) do
                 local slots = {}
                 for slot, item in pairs(list) do

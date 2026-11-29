@@ -1,5 +1,14 @@
 # Bagkeeper
 
+## 0.2.1
+
+- At a banker, use **Deposit reagents** in the bank footer or the backpack's inventory tools to move crafting reagents into your character bank.
+- Added settings tabs with direct controls for display, item icons, auto-open, categories, search, profiles, the account browser, wallet and transfers.
+- Each empty-slot family now starts on a separate row in the backpack and bank, including saved bank views.
+- Added collapsible sections, category ordering and colors, subcategories, visual stack grouping, timed recent items and independent bank layout.
+- Added guild bank tabs, cached guild inventory, guild transfers, logs and money controls. Added equipment, mail and owned auction tracking without Syndicator.
+- Added grouped search expressions, a rule builder, Baganator category import/export, configurable icon markers and toolbar shortcuts.
+
 ## 0.2.0
 
 - The Bank button can show the current character's recorded Syndicator tabs before Bagkeeper's first successful bank visit. A banker visit now retries the snapshot if character or slot data arrives late.

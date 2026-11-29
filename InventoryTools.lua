@@ -63,7 +63,11 @@ local function Prompt(title, initial, callback, limit)
         editor.box:SetScript("OnEscapePressed", function() editor:Hide() end)
         Button(editor, "Save", 85, Save):SetPoint("BOTTOMRIGHT", -16, 12)
     end
-    editor.action = callback
+    editor.action = function(value)
+        local result=callback(value)
+        if result~=false and inventory.RefreshSettings then inventory.RefreshSettings() end
+        return result
+    end
     editor.title:SetText(title)
     editor.box:SetMaxLetters(limit or 48)
     editor.box:SetText(initial or "")
@@ -72,6 +76,8 @@ local function Prompt(title, initial, callback, limit)
     editor.box:SetFocus()
     editor.box:HighlightText()
 end
+
+inventory.Window, inventory.Button, inventory.Input, inventory.Prompt = Window, Button, Input, Prompt
 
 local function ByName(map)
     local names = {}
@@ -88,6 +94,7 @@ local function SourceMenu(menu, sources, callback)
         if not owner then
             owner = menu:CreateButton(source.owner)
             owners[source.owner] = owner
+            owner:CreateButton("All locations",function() callback({owner=source.owner}) end)
         end
         owner:CreateButton(source.location, function() callback(source) end)
     end
@@ -138,7 +145,7 @@ local function BuildArchive()
         MenuUtil.CreateContextMenu(b, function(_, root)
             SourceMenu(root, f.sources, function(source)
                 f.selected, f.entries = source, nil
-                f.source:SetText(source and (source.owner .. " · " .. source.location) or "All locations")
+                f.source:SetText(source and (source.location and (source.owner .. " · " .. source.location) or source.owner) or "All locations")
                 RefreshArchive()
             end)
         end)
@@ -197,7 +204,7 @@ function inventory.Browse(source, query)
     if not archive then BuildArchive() end
     archive.sources = inventory.Sources(db)
     archive.selected, archive.entries = source, nil
-    archive.source:SetText(source and (source.owner .. " · " .. source.location) or "All locations")
+    archive.source:SetText(source and (source.location and (source.owner .. " · " .. source.location) or source.owner) or "All locations")
     archive.search:SetText(query or "")
     archive:Show()
     archive:Raise()
@@ -214,6 +221,7 @@ local function Copy(value) return type(value) == "table" and CopyTable(value) or
 local function SaveProfile(name)
     local profile = { bankColumns = db.bankWindow.columns, bankPoint = Copy(db.bankWindow.point) }
     for _, key in ipairs(profileKeys) do profile[key] = Copy(db[key]) end
+    profile.features = Copy(db.features)
     db.profiles[name] = profile
 end
 
@@ -221,6 +229,8 @@ local function LoadProfile(profile)
     for _, key in ipairs(profileKeys) do
         if profile[key] ~= nil then db[key] = Copy(profile[key]) end
     end
+    db.features = inventory.FeatureSettings(profile.features)
+    inventory.features = db.features
     db.bankWindow.columns = profile.bankColumns
     db.bankWindow.point = Copy(profile.bankPoint)
     apply()
@@ -305,7 +315,7 @@ local function Profiles(menu)
 end
 
 local function CreateCategory(query)
-    if query == "" then Message("Enter a search in your bag or bank first.") return end
+    query = query or ""
     Prompt("Category name", "", function(name)
         for _, rule in ipairs(db.customCategories) do
             if rule.name == name then Message("This category already exists.") return false end
@@ -315,7 +325,28 @@ local function CreateCategory(query)
     end)
 end
 
+local function ReplaceCategoryKey(old,new)
+    for id,key in pairs(db.manualCategories) do if key==old then db.manualCategories[id]=new end end
+    local f=db.features
+    for _,field in ipairs({"membership","hiddenBags","hiddenBank","breaks","colors","splits","stackOverrides"}) do
+        if new then f[field][new]=f[field][old] end
+        f[field][old]=nil
+    end
+    for i=#f.categoryOrder,1,-1 do
+        if f.categoryOrder[i]==old then
+            if new then f.categoryOrder[i]=new else table.remove(f.categoryOrder,i) end
+        end
+    end
+    for _,v in ipairs({bags,bank}) do
+        local prefix=v.name.."/"
+        if new then db.collapsed[prefix..new]=db.collapsed[prefix..old] end
+        db.collapsed[prefix..old]=nil
+    end
+end
+
 local function RuleMenu(menu, view, query)
+    inventory.CategoryTools(menu,apply)
+    menu:CreateButton("Create an empty category…", function() CreateCategory("") end)
     menu:CreateButton("Create from current search…", function() CreateCategory(query) end)
     if next(db.manualCategories) then
         local manual = menu:CreateButton("Clear manual assignments")
@@ -326,7 +357,32 @@ local function RuleMenu(menu, view, query)
     end
     for i, rule in ipairs(db.customCategories) do
         local sub = menu:CreateButton(rule.name)
+        sub:CreateButton("Rename category…",function()
+            Prompt("Category name",rule.name,function(name)
+                if name==rule.name then return end
+                for _,r in ipairs(db.customCategories) do if r.name==name then return false end end
+                ReplaceCategoryKey("custom:"..rule.name,"custom:"..name)
+                rule.name=name; apply()
+            end)
+        end)
+        if i>1 then sub:CreateButton("Increase rule priority",function()
+            db.customCategories[i],db.customCategories[i-1]=db.customCategories[i-1],rule
+            apply()
+        end) end
+        if i<#db.customCategories then sub:CreateButton("Decrease rule priority",function()
+            db.customCategories[i],db.customCategories[i+1]=db.customCategories[i+1],rule
+            apply()
+        end) end
         sub:CreateButton("Show matching items", function() view.search:SetText(rule.query) end)
+        sub:CreateButton("Assign an item by ID or link…",function()
+            Prompt("Item ID or item link","",function(text)
+                local id=tonumber(text) or tonumber(text:match("item:(%d+)"))
+                if not id or id<1 or id ~= math.floor(id) then return false end
+                db.manualCategories[id]="custom:"..rule.name
+                apply()
+            end,255)
+        end)
+        sub:CreateButton("Build search rule…",function() inventory.BuildSearch(rule.query,function(text) rule.query=text; apply() end) end)
         sub:CreateButton("Edit search rule…", function()
             Prompt("Search rule for " .. rule.name, rule.query, function(value) rule.query = value apply() end, 255)
         end)
@@ -337,11 +393,7 @@ local function RuleMenu(menu, view, query)
         end) end
         sub:CreateButton("Remove category", function()
             table.remove(db.customCategories, i)
-            local key = "custom:" .. rule.name
-            for id, category in pairs(db.manualCategories) do
-                if category == key then db.manualCategories[id] = nil end
-            end
-            db.collapsed[bags.name .. "/" .. key], db.collapsed[bank.name .. "/" .. key] = nil, nil
+            ReplaceCategoryKey("custom:"..rule.name,nil)
             apply()
         end)
     end
@@ -361,6 +413,9 @@ local function Wallet(menu)
             local r = api.GetGuild(name)
             if r and r.details.show and r.details.show.gold then balances[name] = r.money end
         end
+    end
+    if not (api and api.IsReady()) then
+        for name,record in pairs(db.guilds or {}) do if record.money then balances[name]=record.money end end
     end
     local total = 0
     for _, name in ipairs(ByName(balances)) do
@@ -385,6 +440,18 @@ local function Wallet(menu)
             end
         end
     end
+    if not (api and api.IsReady()) and C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo then
+        for _,name in ipairs(ByName(db.characters)) do
+            local amounts=db.characters[name].currencies
+            if amounts and next(amounts) then
+                local sub=menu:CreateButton(name.." · currencies")
+                for _,id in ipairs(ByName(amounts)) do
+                    local info=C_CurrencyInfo.GetCurrencyInfo(id)
+                    if info then sub:CreateTitle(info.name.."   "..amounts[id]) end
+                end
+            end
+        end
+    end
     if api and api.IsReady() and C_CurrencyInfo then
         for _, name in ipairs(api.GetAllCharacters()) do
             local record = api.GetCharacter(name)
@@ -399,24 +466,34 @@ local function Wallet(menu)
     end
 end
 
-function inventory.Menu(anchor, view)
+function inventory.ActionMenu(anchor,view)
+    MenuUtil.CreateContextMenu(anchor,function(_,root) inventory.Actions(root,view,inventory.Trim(view.search:GetText()),atBank) end)
+end
+
+function inventory.OpenWallet(anchor)
+    inventory.OpenTab("Wallet",bags)
+end
+
+function inventory.SettingsContent(tab, root, view)
     local query = inventory.Trim(view.search:GetText())
-    MenuUtil.CreateContextMenu(anchor, function(_, root)
-        root:CreateTitle("Bagkeeper")
-        if inventory.companion then
-            root:CreateButton("Open Baganator", function()
-                bags:SetOpen(false)
-                Baganator.CallbackRegistry:TriggerEvent("BagShow")
-            end)
-            root:CreateButton("Baganator settings and plugins", function()
-                Baganator.CallbackRegistry:TriggerEvent("ShowCustomise")
-            end)
+    if tab == "Display" or tab == "Item icons" or tab == "Auto-open" then
+        local display = root
+        for _, option in ipairs({
+            {"singleView", "One group for all items"}, {"bagSlots", "Show equipped bags"},
+            {"flashNew", "Pulse new items"}, {"greyJunk", "Desaturate junk"}, {"boundMark", "Mark bound items"},
+            {"setMark", "Mark equipment sets"}, {"upgradeMark", "Mark upgrades"},
+            {"showSimilar", "Highlight matching stacks while holding Alt"},
+        }) do
+            local key = option[1]
+            display:CreateCheckbox(option[2], function() return db[key] end, function() db[key] = not db[key] apply() end)
         end
-        root:CreateButton("Browse account inventory", function() inventory.Browse(nil, query) end)
-        local wallet = root:CreateButton("Gold and currencies")
-        inventory.RememberMoney()
-        Wallet(wallet)
-        local searches = root:CreateButton("Saved searches")
+        inventory.FeatureMenu(display,view,apply)
+    elseif tab == "Categories" then
+        RuleMenu(root,view,query)
+        inventory.ArrangeMenu(root:CreateButton("Arrange categories"),view,db,inventory.catalog,Prompt,apply)
+    elseif tab == "Search" then
+        local searches=root
+        root:CreateButton("Build search…",function() inventory.BuildSearch(query,function(text) view.search:SetText(text) end) end)
         if query ~= "" then searches:CreateButton("Save current search", function() db.savedSearches[query] = true end) end
         for _, text in ipairs(ByName(db.savedSearches)) do
             local s = searches:CreateButton(text)
@@ -425,19 +502,23 @@ function inventory.Menu(anchor, view)
             s:CreateButton("Remove", function() db.savedSearches[text] = nil end)
         end
         if not next(db.savedSearches) and query == "" then searches:CreateTitle("Enter a search in the bag or bank first.") end
-        RuleMenu(root:CreateButton("Custom categories"), view, query)
-        Profiles(root:CreateButton("Profiles"))
-        local display = root:CreateButton("Display")
-        for _, option in ipairs({
-            {"singleView", "One group for all items"}, {"bagSlots", "Show equipped bags"},
-            {"flashNew", "Pulse new items"}, {"greyJunk", "Desaturate junk"}, {"boundMark", "Mark bound items"},
-            {"setMark", "Mark equipment sets"}, {"upgradeMark", "Mark upgrades (Pawn or Simple Item Level)"},
-            {"showSimilar", "Highlight matching stacks while holding Alt"},
-        }) do
-            local key = option[1]
-            display:CreateCheckbox(option[2], function() return db[key] end, function() db[key] = not db[key] apply() end)
-        end
-        inventory.Actions(root, view, query, atBank)
+    elseif tab == "Profiles" then Profiles(root)
+    elseif tab == "Account" then
+        root:CreateButton("Browse account inventory",function() inventory.Browse(nil,query) end)
+        root:CreateButton("Guild bank",inventory.OpenGuild)
+        if inventory.companion then root:CreateButton("Open Baganator",function()
+            bags:SetOpen(false); Baganator.CallbackRegistry:TriggerEvent("BagShow")
+        end) end
+    elseif tab == "Wallet" then inventory.RememberMoney(); Wallet(root)
+    elseif tab == "Transfers" then inventory.Actions(root,view,query,atBank) end
+end
+
+function inventory.Menu(anchor,view)
+    MenuUtil.CreateContextMenu(anchor,function(_,root)
+        root:CreateButton("Settings",function() inventory.OpenTab("Display",view) end)
+        root:CreateButton("Browse account inventory",function() inventory.Browse(nil,inventory.Trim(view.search:GetText())) end)
+        root:CreateButton("Guild bank",inventory.OpenGuild)
+        inventory.Actions(root,view,inventory.Trim(view.search:GetText()),atBank)
     end)
 end
 
@@ -472,4 +553,7 @@ end
 function inventory.Initialize(saved, bagView, bankView, refresh, bankIsOpen)
     db, bags, bank, apply, atBank = saved, bagView, bankView, refresh, bankIsOpen
     inventory.bags, inventory.bank = bags, bank
+    inventory.InitializeGuild()
+    inventory.StartFeatures()
+    inventory.TrackLocations()
 end

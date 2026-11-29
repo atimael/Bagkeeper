@@ -136,7 +136,7 @@ local DEFAULTS = {
         point = { "TOPLEFT", "TOPLEFT", 40, -110 },
     },
     settingsPoint = { "CENTER", "CENTER", 0, 0 },
-    banks = {}, seen = {}, characters = {},
+    banks = {}, seen = {}, characters = {}, guilds = {},
     customCategories = {}, manualCategories = {}, savedSearches = {}, profiles = {}, collapsed = {},
     bagSlots = false, singleView = false, greyJunk = false, boundMark = false,
     flashNew = true, showSimilar = false, setMark = false, upgradeMark = false,
@@ -156,6 +156,8 @@ local function LoadDB()
     if type(BagkeeperDB) ~= "table" then BagkeeperDB = {} end
     FillDefaults(BagkeeperDB, DEFAULTS)
     db = BagkeeperDB
+    db.features = inventory.FeatureSettings(db.features)
+    inventory.features = db.features
     db.columns = floor(max(MIN_COLS, min(MAX_COLS, db.columns)))
     db.iconSize = floor(max(24, min(56, db.iconSize)))
     db.scale = max(0.6, min(1.5, db.scale))
@@ -207,6 +209,7 @@ local CATEGORIES = {
 }
 local CATEGORY_LABEL = { empty = "Empty" }
 for _, c in ipairs(CATEGORIES) do CATEGORY_LABEL[c.key] = c.label end
+inventory.catalog = CATEGORIES
 
 local function SlotCount(bag)
     if bag == KEYRING and GetKeyRingSize then return GetKeyRingSize() or 0 end
@@ -373,6 +376,7 @@ local function CollectLive(bagList)
                 local e = MakeEntry(bag, slot, info, Shown(cat))
                 e.category = cat
                 e.live = true
+                if inventory.features.junkProvider ~= "quality" and inventory.IsJunk(e) then e.cat, e.category, e.label = Shown("junk"), "junk", CATEGORY_LABEL[Shown("junk")] end
                 tinsert(groups[e.cat], e)
             else
                 if info or (C_Container.GetContainerItemID and C_Container.GetContainerItemID(bag, slot)) then ready = false end
@@ -619,7 +623,7 @@ local function ItemLevelText(b, entry)
     if not ok or type(level) ~= "number" or level <= 1 then fs:Hide() return end
     local r, g, bl = C_Item.GetItemQualityColor(entry.info.quality or 1)
     fs:SetText(level)
-    fs:SetTextColor(r, g, bl)
+    if inventory.features.qualityText then fs:SetTextColor(r, g, bl) else fs:SetTextColor(1,1,1) end
     fs:Show()
 end
 
@@ -648,7 +652,8 @@ local function Dress(b, info, entry)
         b.bagkeeperRim:SetBackdropBorderColor(r, g, bl, a)
     end
     ItemLevelText(b, entry)
-    b.bagkeeperJunk:SetShown(info and info.quality == 0 and not info.hasNoValue or false)
+    local junk = inventory.IsJunk(entry)
+    b.bagkeeperJunk:SetShown(junk and info and not info.hasNoValue or false)
     b.bagkeeperBound:SetShown(db.boundMark and info and info.isBound or false)
     local status = ""
     if entry and info and (entry.classID == CLASS.Weapon or entry.classID == CLASS.Armor) and info.quality ~= 0 then
@@ -656,7 +661,9 @@ local function Dress(b, info, entry)
         if db.setMark and inventory.InSet(entry) then status = status .. "S" end
     end
     b.bagkeeperGearMark:SetText(status)
-    if db.greyJunk and info and info.quality == 0 and b.bagkeeperIcon then b.bagkeeperIcon:SetDesaturated(true) end
+    inventory.MasqueButton(b)
+    inventory.PaintWidgets(b,entry)
+    if db.greyJunk and junk and b.bagkeeperIcon then b.bagkeeperIcon:SetDesaturated(true) end
     local isNew = db.flashNew and entry and entry.isNew or false
     b.bagkeeperNew:SetShown(isNew)
     if isNew then
@@ -999,8 +1006,11 @@ function View:ApplyTheme()
         if t.blizzard then lead:SetPoint("LEFT", f, "TOPLEFT", PAD + 2, y)
         else lead:SetPoint("LEFT", self.title, "RIGHT", 10, 0) end
     end
+    if lead then lead:SetShown(inventory.features.showBankButton) end
+    self.search:SetShown(inventory.features.showSearch)
+    if not inventory.features.showSearch and self.search:GetText() ~= "" then self.search:SetText("") end
     self.search:ClearAllPoints()
-    if lead then
+    if lead and inventory.features.showBankButton then
         self.search:SetPoint("LEFT", lead, "RIGHT", 14, 0)
     elseif t.blizzard then
         self.search:SetPoint("LEFT", f, "TOPLEFT", PAD + 8, y)
@@ -1012,7 +1022,9 @@ function View:ApplyTheme()
     for _, key in ipairs({ "Left", "Right", "Middle", "Mid" }) do
         if self.search[key] then self.search[key]:SetAlpha(t.blizzard and 1 or 0) end
     end
-    self.searchField:SetShown(not t.blizzard)
+    self.searchField:SetShown(not t.blizzard and inventory.features.showSearch)
+    inventory.Toolbar(self)
+    inventory.SkinChanged(f)
     PlaceDivider(self.topDivider, f, "TOP", -t.topH)
     PlaceDivider(self.footDivider, f, "BOTTOM", M().foot)
     self.grid:ClearAllPoints()
@@ -1028,8 +1040,19 @@ function View:ApplySearch()
     local searching = self.matches ~= nil
     for b, entry in pairs(self.shown) do
         local similar = self.similarID and entry.info and entry.info.itemID == self.similarID
-        local match = (not searching or self.matches(entry)) and (not self.similarID or similar)
-        b:SetAlpha(match and 1 or 0.22)
+        local match = not searching or self.matches(entry)
+        if searching and not match and entry.members then
+            for _, member in ipairs(entry.members) do if self.matches(member) then match = true break end end
+        end
+        if self.hoverBag and entry.bag~=self.hoverBag then
+            local included=false
+            for _,member in ipairs(entry.members or {}) do if member.bag==self.hoverBag then included=true; break end end
+            match=match and included
+        end
+        match = match and (not self.similarID or similar)
+        local unavailable = inventory.features.contextFade and entry.info and entry.info.isBound and
+            ((SendMailFrame and SendMailFrame:IsVisible()) or (TradeFrame and TradeFrame:IsVisible()))
+        b:SetAlpha(match and (unavailable and 0.45 or 1) or 0.22)
         -- matches glow and pulse; all of them restart together so they pulse in step
         local hit = (searching or self.similarID) and match and true or false
         b.bagkeeperHit:SetShown(hit)
@@ -1126,6 +1149,8 @@ function View:Track(data)
     local key = CharacterKey()
     if not key then return end
     local totals = TotalsOf(data.groups)
+    self.nextRecentExpiry=nil
+    local now=time()
     local seen = db.seen[key]
     self.baseline = self.baseline or (seen and seen[self.name])
         or (self.InitialBaseline and self:InitialBaseline()) or totals
@@ -1133,6 +1158,15 @@ function View:Track(data)
         for _, e in ipairs(list) do
             local id = e.info.itemID
             e.isNew = totals[id] > (self.baseline[id] or 0)
+            if inventory.features.recent then
+                self.recentTimes = self.recentTimes or {}
+                if totals[id] > ((self.lastTotals or self.baseline)[id] or 0)
+                    and (inventory.features.includeOwned or (self.baseline[id] or 0) == 0) then self.recentTimes[id] = now end
+                local expiry = self.recentTimes[id] and self.recentTimes[id]+inventory.features.recentMinutes*60
+                e.recent = expiry and expiry>now
+                if e.recent then self.nextRecentExpiry=math.min(self.nextRecentExpiry or expiry,expiry)
+                elseif expiry then self.recentTimes[id]=nil end
+            end
         end
     end
     self.lastTotals = totals
@@ -1235,13 +1269,28 @@ function View:Layout(warm)
     -- the runs, in category order; empty slots last when each is shown
     local runs = {}
     local display = {}
-    if db.singleView then
+    -- Filter only the visible grid. Bank snapshots and ownership totals need all slots.
+    local function IsHidden(e)
+        return (inventory.features.hideKeyring and e.bag == KEYRING) or
+            (inventory.features.hideReagent and e.bag == REAGENT)
+    end
+    if inventory.features.hideKeyring or inventory.features.hideReagent then
+        local function Filter(list)
+            for i=#list,1,-1 do if IsHidden(list[i]) then table.remove(list,i) end end
+        end
+        for _, list in pairs(data.groups) do Filter(list) end
+        Filter(data.emptyList)
+        local visibleTiles = {}
+        for _,tile in ipairs(data.tiles) do if not IsHidden(tile) then visibleTiles[#visibleTiles+1]=tile end end
+        data.tiles=visibleTiles
+    end
+    if inventory.IsSingle(self, db) then
         local all = {}
         for _, list in pairs(data.groups) do
             for _, e in ipairs(list) do all[#all + 1] = e end
         end
         table.sort(all, function(a, b) return a.bag < b.bag or (a.bag == b.bag and a.slot < b.slot) end)
-        if #all > 0 then runs[1] = { key = "all", label = "Items", list = all } end
+        if #all > 0 then runs[1] = { key = "all", label = "Items", list = inventory.features.grouped and inventory.GroupStacks(all) or all, count = #all } end
     else
         for _, rule in ipairs(inventory.rules) do
             display[#display + 1] = rule
@@ -1263,12 +1312,19 @@ function View:Layout(warm)
             data.groups = grouped
         end
     end
-    for _, c in ipairs(display) do
-        local list = data.groups[c.key]
-        if #list > 0 then
-            sort(list, SortItems)
-            runs[#runs + 1] = { key = c.key, label = c.label, list = list }
+    if #display > 0 then
+        if inventory.features.recent then
+            local recent = {}
+            for _, cat in ipairs(display) do
+                local list = data.groups[cat.key]
+                for i = #list, 1, -1 do
+                    if list[i].recent then recent[#recent + 1] = table.remove(list, i) end
+                end
+            end
+            table.insert(display, 1, {key = "recent", label = "Recent items"})
+            data.groups.recent = recent
         end
+        runs = inventory.CategoryRuns(self, display, data.groups, SortItems)
     end
     if db.emptyEach and #data.emptyList > 0 then
         -- one run per bag type, since a special bag's free slots take only its own kind of item
@@ -1282,12 +1338,13 @@ function View:Layout(warm)
             tinsert(byFamily[k], e)
         end
         sort(order, function(a, b) return FamilyRank(a) < FamilyRank(b) end)
+        local emptyStart = inventory.features.emptyFirst and 1 or #runs + 1
         for _, k in ipairs(order) do
             local name = FamilyName(k)
             local label = name and ("Empty \194\183 " .. name) or "Empty"
             for _, e in ipairs(byFamily[k]) do e.label = label end
-            runs[#runs + 1] = { label = label, list = byFamily[k],
-                quiet = true }
+            table.insert(runs, emptyStart, {label = label, list = byFamily[k], quiet = true})
+            emptyStart = emptyStart + 1
         end
     end
 
@@ -1320,14 +1377,15 @@ function View:Layout(warm)
     local afterBox = false   -- the last category was a box of several rows
     for ri, run in ipairs(runs) do
         local folded = run.key and db.collapsed[self.name .. "/" .. run.key]
-        run.full = (folded and "+ " or "") .. run.label .. " |cff8f8275" .. #run.list .. "|r"
+        local label = run.label
+        if run.color and run.color:match("^%x%x%x%x%x%x$") then label = "|cff" .. run.color .. label .. "|r" end
+        run.full = (folded and "+ " or "") .. label .. " |cff8f8275" .. (run.count or #run.list) .. "|r"
         local nameW = NameWidth(run.full)
         if x > 0 then
             -- the next category goes beside this one only if its name fits there too; empty slots
-            -- always start on a row of their own, below the items (one bag type's beside another's);
+            -- always start at the left edge, with one block per bag family;
             -- nothing goes beside a box of several rows, it would sit inside the box
-            local afterEmpty = ri > 1 and runs[ri - 1].quiet
-            if db.newRow or afterBox or (run.quiet and not afterEmpty)
+            if db.newRow or run.newRow or runs[ri-1].heading or afterBox or run.quiet or runs[ri-1].quiet
                 or x + m.CG + max(S, nameW) > width + 0.5 then NextRow(true)
             else x = x + m.CG end
         end
@@ -1350,7 +1408,7 @@ function View:Layout(warm)
                 segs[#segs + 1] = seg
             end
             seg.x2 = max(seg.x2, x + S)
-            if folded then
+            if run.heading or folded then
                 x = x + step
                 break
             end
@@ -1429,7 +1487,7 @@ function View:Layout(warm)
                 end)
                 header:SetScript("OnReceiveDrag", function(b)
                     local kind, id = GetCursorInfo()
-                    if kind ~= "item" or b.key == "all" or InCombatLockdown() then return end
+                    if kind ~= "item" or b.key == "all" or b.key == "recent" or b.key:match("^section:") or InCombatLockdown() then return end
                     db.manualCategories[id] = b.key
                     ClearCursor()
                     inventory.bags:RequestLayout()
@@ -1485,6 +1543,10 @@ function View:Layout(warm)
             b.bagkeeperFree:Hide()
             b:Show()
             self:FillButton(b, p.e.info, p.e)
+            if p.e.displayCount and SetItemButtonCount then
+                SetItemButtonCount(b, p.e.displayCount)
+                if b.Count and inventory.features.corners.Count=="hidden" then b.Count:Hide() end
+            end
             self.shown[b] = p.e
             if not b.bagkeeperView then
                 b.bagkeeperView = self
@@ -1529,6 +1591,8 @@ function View:Layout(warm)
     end
     self:RefreshFooter(data)
     self:ApplySearch()
+    inventory.AttachNavigation(self)
+    inventory.PlaceRegions(self)
 end
 
 function View:RequestLayout()
@@ -1544,6 +1608,7 @@ end
 -- a live button's item changed in place (lock): update it
 function View:RefreshSlot(bag, slot)
     if not self.frame:IsVisible() then return end
+    if inventory.features.grouped or next(inventory.features.stackOverrides) then self:RequestLayout(); return end
     local b = self.buttons[bag] and self.buttons[bag][slot]
     local entry = b and self.shown[b]
     if entry and entry.live then
@@ -1662,7 +1727,7 @@ local function CreateView(name, titleText, cfg)
     self.gear = GearButton(top)
     self.gear:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     self.gear:SetScript("OnClick", function(_, button)
-        if button == "RightButton" then inventory.Menu(self.gear, self) else OpenSettings() end
+        if button == "RightButton" then inventory.Menu(self.gear, self) else inventory.OpenTab(nil,self) end
     end)
 
     local search = CreateFrame("EditBox", name .. "SearchBox", top, "SearchBoxTemplate")
@@ -1825,12 +1890,13 @@ local function BuildBagWindow()
                         b.icon:SetAllPoints()
                         b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
                         b:SetScript("OnEnter", function(frame)
+                            self.hoverBag=bagID; self:ApplySearch()
                             GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
                             if GetInventoryItemID("player", slot) then GameTooltip:SetInventoryItem("player", slot)
                             else GameTooltip:SetText("Empty bag slot") end
                             GameTooltip:Show()
                         end)
-                        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                        b:SetScript("OnLeave", function() self.hoverBag=nil; self:ApplySearch(); GameTooltip:Hide() end)
                         local function Pickup()
                             if not InCombatLockdown() then PickupInventoryItem(slot) end
                         end
@@ -1873,7 +1939,7 @@ local function BuildBagWindow()
         GameTooltip:Show()
     end)
     wallet:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    wallet:SetScript("OnClick", function(button) inventory.Menu(button, bags) end)
+    wallet:SetScript("OnClick", function(button) inventory.OpenWallet(button) end)
     function bags:UpdateFooter() self:UpdateMoney() end
     function bags:OnShow()
         self.closePending = nil
@@ -1941,6 +2007,13 @@ end
 -- same calls Syndicator's BagCache.lua and Baganator's BankContainerTabSlots.lua use.
 local TABS_BAG = BAG_INDEX.Characterbanktab
 local BANK_TYPE = Enum.BankType and Enum.BankType.Character
+if BANK_TYPE and C_Bank and C_Bank.AutoDepositItemsIntoBank then
+    function inventory.DepositReagents()
+        if bankOpen and not InCombatLockdown() and not GetCursorInfo() then
+            C_Bank.AutoDepositItemsIntoBank(BANK_TYPE)
+        end
+    end
+end
 
 local function BankBagSlotsSupported()
     return TABS_BAG and BANK_TYPE and C_Bank and C_Bank.FetchPurchasedBankTabData and C_Bank.FetchMaxNumBankTabs
@@ -2157,8 +2230,20 @@ local function BuildBankWindow()
         return self:ButtonFor(g)
     end
 
+    local deposit
+    if inventory.DepositReagents then
+        deposit = SmallButton(bank.footer, "Deposit reagents", 110)
+        deposit.tip = "Move crafting reagents from your bags to your character bank."
+        deposit:SetPoint("RIGHT", bank.footer.top, "RIGHT")
+        deposit:SetScript("OnClick", inventory.DepositReagents)
+        deposit:Hide()
+    end
+
     function bank:UpdateFooter()
         local footer = self.footer
+        local showDeposit = deposit and bankOpen and self.laidOutLive
+        if deposit then deposit:SetShown(not not showDeposit) end
+        footer.top:SetShown(not showDeposit)
         self.title:SetText(self.laidOutLive and "Bank" or "Bank |cff8f8275(saved)|r")
         if self.laidOutLive then
             local c = Theme().accent
@@ -2249,7 +2334,7 @@ local function BuildBankWindow()
         if not tabs then return end
         local purchased = #tabs
         local maxTabs = C_Bank.FetchMaxNumBankTabs(BANK_TYPE) or 0
-        for index = 2, BankBagSlotsSupported() and purchased or 1 do
+        for index = 2, inventory.features.bankSlots and BankBagSlotsSupported() and purchased or 1 do
             local b = slotButtons[index]
             if not b and not InCombatLockdown() then
                 b = NewLiveButton(slotHolder, index)
@@ -2418,7 +2503,7 @@ end
 local function BuildSettings()
     local f = CreateFrame("Frame", "BagkeeperSettings", UIParent, "BackdropTemplate")
     settings = f
-    f:SetSize(500, 640)
+    f:SetSize(652, 640)
     RestorePosition(f, db, "settingsPoint", DEFAULTS.settingsPoint)
     f:SetFrameStrata("DIALOG")
     f:SetToplevel(true)
@@ -2438,13 +2523,16 @@ local function BuildSettings()
     local base = f:GetFrameLevel()
 
     -- everything sits on a layer above the skin
-    local body = CreateFrame("Frame", nil, f)
-    body:SetAllPoints()
-    body:SetFrameLevel(base + 5)
+    local shell = CreateFrame("Frame", nil, f)
+    shell:SetAllPoints()
+    shell:SetFrameLevel(base + 5)
+    local body = CreateFrame("Frame",nil,shell)
+    body:SetPoint("TOPLEFT",152,0)
+    body:SetPoint("BOTTOMRIGHT")
 
-    local title = Accent(body:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge"))
+    local title = Accent(shell:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge"))
     title:SetText("Bagkeeper Settings")
-    local close = CreateFrame("Button", nil, body, "UIPanelCloseButton")
+    local close = CreateFrame("Button", nil, shell, "UIPanelCloseButton")
     close:SetSize(26, 26)
     close:SetFrameLevel(base + 40)
     close:SetScript("OnClick", function() f:Hide() end)
@@ -2585,10 +2673,8 @@ local function BuildSettings()
         bags:ApplyGeometry()
         bank:ApplyGeometry()
     end)
-    local toolsButton = SmallButton(body, "Inventory tools", 132)
-    toolsButton:SetPoint("LEFT", reset, "RIGHT", 10, 0)
-    toolsButton:SetScript("OnClick", function() inventory.Menu(toolsButton, bags) end)
-    local done = SmallButton(body, "Done", 80)
+    local refreshTabs=inventory.SettingsTabs(f,shell,body,SmallButton,PaintSmall)
+    local done = SmallButton(shell, "Done", 80)
     done:SetPoint("BOTTOMRIGHT", -16, 16)
     done:SetScript("OnClick", function() f:Hide() end)
 
@@ -2607,6 +2693,7 @@ local function BuildSettings()
     f:SetScript("OnShow", function()
         for _, c in ipairs(controls) do c:Refresh() end
         PaintThemeButtons()
+        refreshTabs()
     end)
 end
 
@@ -2826,6 +2913,7 @@ local function OnEvent(_, event, ...)
         if bankOpen and bag == TABS_BAG then bank:RequestLayout() end
     elseif event == "MODIFIER_STATE_CHANGED" then
         if db.showSimilar then BothViews("Similar") end
+        if inventory.features.toolbarAlt then inventory.Toolbar(bags); inventory.Toolbar(bank) end
     elseif event == "BAG_UPDATE_COOLDOWN" then
         BothViews("RefreshCooldowns")
     elseif event == "PLAYER_MONEY" then
@@ -2844,6 +2932,8 @@ local function Say(msg) print("|cffcc9957Bagkeeper:|r " .. msg) end
 
 BINDING_HEADER_BAGKEEPER = "Bagkeeper"
 BINDING_NAME_BAGKEEPER_TOGGLE = "Toggle compact bags"
+BINDING_NAME_BAGKEEPER_GUILD = "Open guild bank"
+BINDING_NAME_BAGKEEPER_WALLET = "Open gold and currencies"
 BINDING_NAME_BAGKEEPER_BANK = "Toggle bank"
 BINDING_NAME_BAGKEEPER_SEARCH = "Search bags"
 BINDING_NAME_BAGKEEPER_ACCOUNT = "Browse account inventory"
@@ -2854,7 +2944,9 @@ function Bagkeeper_FocusSearch()
         if inventory.companion then inventory.ToggleCompact() else OpenAllBags() end
     end
     C_Timer.After(0, function()
-        if bags.frame:IsVisible() then bags.search:SetFocus() bags.search:HighlightText() end
+        if bags.frame:IsVisible() then
+            bags.search:Show(); bags.search:SetFocus(); bags.search:HighlightText()
+        end
     end)
 end
 
@@ -2865,8 +2957,12 @@ SlashCmdList.BAGKEEPER = function(msg)
     local cmd = (msg or ""):lower():match("^(%S*)")
     if cmd == "" then
         if inventory.companion then inventory.ToggleCompact() else ToggleAllBags() end
+    elseif cmd == "guild" then
+        inventory.OpenGuild()
+    elseif cmd == "wallet" then
+        inventory.OpenWallet()
     elseif cmd == "tools" then
-        inventory.Menu(UIParent, bags)
+        inventory.OpenTab("Display",bags)
     elseif cmd == "find" or cmd == "browse" then
         inventory.Browse(nil, inventory.Trim(msg:match("^%S+%s*(.*)$")))
     elseif cmd == "search" then

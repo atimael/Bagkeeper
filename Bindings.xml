@@ -3,4 +3,6 @@
     <Binding name="BAGKEEPER_BANK">SlashCmdList.BAGKEEPER("bank")</Binding>
     <Binding name="BAGKEEPER_SEARCH">Bagkeeper_FocusSearch()</Binding>
     <Binding name="BAGKEEPER_ACCOUNT">SlashCmdList.BAGKEEPER("browse")</Binding>
+    <Binding name="BAGKEEPER_GUILD">SlashCmdList.BAGKEEPER("guild")</Binding>
+    <Binding name="BAGKEEPER_WALLET">SlashCmdList.BAGKEEPER("wallet")</Binding>
 </Bindings>
