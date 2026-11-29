@@ -1,0 +1,6 @@
+<Bindings>
+    <Binding name="BAGKEEPER_TOGGLE" header="BAGKEEPER">SlashCmdList.BAGKEEPER("")</Binding>
+    <Binding name="BAGKEEPER_BANK">SlashCmdList.BAGKEEPER("bank")</Binding>
+    <Binding name="BAGKEEPER_SEARCH">Bagkeeper_FocusSearch()</Binding>
+    <Binding name="BAGKEEPER_ACCOUNT">SlashCmdList.BAGKEEPER("browse")</Binding>
+</Bindings>

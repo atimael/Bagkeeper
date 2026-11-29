@@ -1,4 +1,4 @@
-local ADDON_NAME = ...
+local ADDON_NAME, inventory = ...
 
 --------------------------------------------------
 -- BAGKEEPER
@@ -136,7 +136,10 @@ local DEFAULTS = {
         point = { "TOPLEFT", "TOPLEFT", 40, -110 },
     },
     settingsPoint = { "CENTER", "CENTER", 0, 0 },
-    banks = {}, seen = {},
+    banks = {}, seen = {}, characters = {},
+    customCategories = {}, manualCategories = {}, savedSearches = {}, profiles = {}, collapsed = {},
+    bagSlots = false, singleView = false, greyJunk = false, boundMark = false,
+    flashNew = true, showSimilar = false, setMark = false, upgradeMark = false,
 }
 
 local function FillDefaults(target, defaults)
@@ -252,17 +255,18 @@ local GetDetailedItemLevelInfo = C_Item and C_Item.GetDetailedItemLevelInfo or G
 
 -- an item in the grid: where it is, what it is, and the fields it sorts by
 local function MakeEntry(bag, slot, info, cat)
-    local _, _, _, equipLoc, _, classID, subclassID = GetItemInfoInstant(info.itemID)
+    local _, itemType, subType, equipLoc, _, classID, subclassID = GetItemInfoInstant(info.itemID)
     local name = info.hyperlink and info.hyperlink:match("%[(.-)%]") or ""
     return {
         bag = bag, slot = slot, info = info, cat = cat,
         classID = classID or 99, subclassID = subclassID or 0, equipLoc = equipLoc or "",
-        name = name, lname = name:lower(),
+        name = name, lname = (strlower or string.lower)(name), label = CATEGORY_LABEL[cat],
+        itemType = (strlower or string.lower)(itemType or ""), subType = (strlower or string.lower)(subType or ""),
     }
 end
 
 local function EmptyEntry(bag, slot)
-    return { bag = bag, slot = slot, cat = "empty", empty = true, lname = "" }
+    return { bag = bag, slot = slot, cat = "empty", empty = true, lname = "", label = "Empty" }
 end
 
 -- A bag type: 0 for general bags, "reagent" for the crafting bag, otherwise the special bag's
@@ -274,6 +278,7 @@ local FAMILY_NAMES = {
 local function FamilyName(key)
     if key == 0 or key == nil then return nil end
     if key == "reagent" then return "Reagents" end
+    if key == "unknown" then return "Type unknown" end
     if type(key) == "number" then
         for _, f in ipairs(FAMILY_NAMES) do
             if floor(key / f[1]) % 2 == 1 then return f[2] end
@@ -459,6 +464,13 @@ local function SkinButton(b)
     end
     junk:Hide()
     b.bagkeeperJunk = junk
+    b.bagkeeperBound = marks:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+    b.bagkeeperBound:SetPoint("TOPRIGHT", -2, -2)
+    b.bagkeeperBound:SetText("B")
+    b.bagkeeperGearMark = marks:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmall")
+    b.bagkeeperGearMark:SetPoint("TOPLEFT", 2, -2)
+    b.bagkeeperGearMark:SetTextColor(0.45, 1, 0.45)
+    b.bagkeeperBound:Hide()
     -- New items: a soft pink glow that breathes, until the window closes. Pink is no item quality,
     -- quest or junk colour, so it never reads as one.
     local glow = ov:CreateTexture(nil, "OVERLAY", nil, 2)
@@ -637,7 +649,15 @@ local function Dress(b, info, entry)
     end
     ItemLevelText(b, entry)
     b.bagkeeperJunk:SetShown(info and info.quality == 0 and not info.hasNoValue or false)
-    local isNew = entry and entry.isNew or false
+    b.bagkeeperBound:SetShown(db.boundMark and info and info.isBound or false)
+    local status = ""
+    if entry and info and (entry.classID == CLASS.Weapon or entry.classID == CLASS.Armor) and info.quality ~= 0 then
+        if db.upgradeMark and inventory.Upgrade(entry) then status = "↑" end
+        if db.setMark and inventory.InSet(entry) then status = status .. "S" end
+    end
+    b.bagkeeperGearMark:SetText(status)
+    if db.greyJunk and info and info.quality == 0 and b.bagkeeperIcon then b.bagkeeperIcon:SetDesaturated(true) end
+    local isNew = db.flashNew and entry and entry.isNew or false
     b.bagkeeperNew:SetShown(isNew)
     if isNew then
         if not b.bagkeeperPulse:IsPlaying() then b.bagkeeperPulse:Play() end
@@ -895,7 +915,7 @@ local function GearButton(parent)
     b.icon:SetTexture(GEAR)
     b:SetScript("OnEnter", function(self)
         PaintGear(self, true)
-        ShowTip(self, "Bagkeeper settings", "ANCHOR_BOTTOM")
+        ShowTip(self, "Settings\nRight-click for inventory tools", "ANCHOR_BOTTOM")
     end)
     b:SetScript("OnLeave", function(self)
         PaintGear(self, false)
@@ -1000,14 +1020,18 @@ function View:ApplyTheme()
 end
 
 function View:ApplySearch()
-    local text = (self.search:GetText() or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
-    local searching = text ~= ""
+    local text = inventory.Trim(self.search:GetText())
+    if text ~= self.query then
+        self.query = text
+        self.matches = text ~= "" and inventory.Compile(text) or nil
+    end
+    local searching = self.matches ~= nil
     for b, entry in pairs(self.shown) do
-        local match = not searching or entry.lname:find(text, 1, true)
-            or CATEGORY_LABEL[entry.cat]:lower():find(text, 1, true)
+        local similar = self.similarID and entry.info and entry.info.itemID == self.similarID
+        local match = (not searching or self.matches(entry)) and (not self.similarID or similar)
         b:SetAlpha(match and 1 or 0.22)
         -- matches glow and pulse; all of them restart together so they pulse in step
-        local hit = searching and match and true or false
+        local hit = (searching or self.similarID) and match and true or false
         b.bagkeeperHit:SetShown(hit)
         b.bagkeeperHitPulse:Stop()
         if hit then b.bagkeeperHitPulse:Play() end
@@ -1015,6 +1039,17 @@ function View:ApplySearch()
 end
 
 local TAG_FONT = (GameFontNormalSmall and GameFontNormalSmall:GetFont()) or STANDARD_TEXT_FONT
+
+function View:Similar()
+    if not self.frame:IsShown() then self.similarID = nil return end
+    local id
+    if db.showSimilar and IsAltKeyDown() then
+        for button, e in pairs(self.shown) do
+            if e.info and button:IsMouseOver() then id = e.info.itemID break end
+        end
+    end
+    if id ~= self.similarID then self.similarID = id self:ApplySearch() end
+end
 
 function View:Tag(i)
     local t = self.tags[i]
@@ -1188,7 +1223,10 @@ function View:Layout(warm)
     for _, b in ipairs(self.shownTiles) do b:Hide() end
     wipe(self.shownTiles)
     -- pairs, not ipairs: separators and rules exist only for some segments, so these lists have holes
-    for _, t in pairs(self.tags) do t:Hide() end
+    for _, t in pairs(self.tags) do
+        t:Hide()
+        if t.button then t.button:Hide() end
+    end
     for _, s in pairs(self.seps) do s:Hide() end
     for _, c in pairs(self.cards) do ShowParts(c, CARD_PARTS, false) end
     for _, r in pairs(self.rules) do ShowParts(r, RULE_PARTS, false) end
@@ -1196,11 +1234,40 @@ function View:Layout(warm)
 
     -- the runs, in category order; empty slots last when each is shown
     local runs = {}
-    for _, c in ipairs(CATEGORIES) do
+    local display = {}
+    if db.singleView then
+        local all = {}
+        for _, list in pairs(data.groups) do
+            for _, e in ipairs(list) do all[#all + 1] = e end
+        end
+        table.sort(all, function(a, b) return a.bag < b.bag or (a.bag == b.bag and a.slot < b.slot) end)
+        if #all > 0 then runs[1] = { key = "all", label = "Items", list = all } end
+    else
+        for _, rule in ipairs(inventory.rules) do
+            display[#display + 1] = rule
+            data.groups[rule.key] = {}
+        end
+        for _, c in ipairs(CATEGORIES) do display[#display + 1] = c end
+        if #inventory.rules > 0 or next(db.manualCategories) then
+            local grouped, labels = {}, {}
+            for _, c in ipairs(display) do grouped[c.key], labels[c.key] = {}, c.label end
+            for _, c in ipairs(CATEGORIES) do
+                for _, e in ipairs(data.groups[c.key]) do
+                    local target = db.manualCategories[e.info.itemID] or inventory.Classify(e, inventory.rules)
+                    if not grouped[target] then target = e.cat end
+                    if CATEGORY_LABEL[target] then target = Shown(target) end
+                    e.label = labels[target]
+                    tinsert(grouped[target], e)
+                end
+            end
+            data.groups = grouped
+        end
+    end
+    for _, c in ipairs(display) do
         local list = data.groups[c.key]
         if #list > 0 then
             sort(list, SortItems)
-            runs[#runs + 1] = { label = c.label, list = list }
+            runs[#runs + 1] = { key = c.key, label = c.label, list = list }
         end
     end
     if db.emptyEach and #data.emptyList > 0 then
@@ -1217,7 +1284,9 @@ function View:Layout(warm)
         sort(order, function(a, b) return FamilyRank(a) < FamilyRank(b) end)
         for _, k in ipairs(order) do
             local name = FamilyName(k)
-            runs[#runs + 1] = { label = name and ("Empty \194\183 " .. name) or "Empty", list = byFamily[k],
+            local label = name and ("Empty \194\183 " .. name) or "Empty"
+            for _, e in ipairs(byFamily[k]) do e.label = label end
+            runs[#runs + 1] = { label = label, list = byFamily[k],
                 quiet = true }
         end
     end
@@ -1250,7 +1319,8 @@ function View:Layout(warm)
     end
     local afterBox = false   -- the last category was a box of several rows
     for ri, run in ipairs(runs) do
-        run.full = run.label .. " |cff8f8275" .. #run.list .. "|r"
+        local folded = run.key and db.collapsed[self.name .. "/" .. run.key]
+        run.full = (folded and "+ " or "") .. run.label .. " |cff8f8275" .. #run.list .. "|r"
         local nameW = NameWidth(run.full)
         if x > 0 then
             -- the next category goes beside this one only if its name fits there too; empty slots
@@ -1280,6 +1350,10 @@ function View:Layout(warm)
                 segs[#segs + 1] = seg
             end
             seg.x2 = max(seg.x2, x + S)
+            if folded then
+                x = x + step
+                break
+            end
             places[#places + 1] = { e = e, x = x, row = row }
             x = x + step
         end
@@ -1295,7 +1369,7 @@ function View:Layout(warm)
     -- while the bags and the layout settings stay the same (saved), so items moving in and out
     -- never make the window jump; it fits itself again when a setting or the bag slots change.
     local function RowBottom(r) return rowTop[r] + rowLab[r] + S end
-    local usedH = #places > 0 and RowBottom(row) or 0
+    local usedH = #segs > 0 and RowBottom(row) or 0
     local gridH = max(usedH, (self.minRows or 1) * m.rowH - G, ceil(data.cells / cols) * m.rowH - G)
     local key = table.concat({ "b", data.cells, cols, S, G, m.CG, L, db.newRow and 1 or 0, db.emptyEach and 1 or 0,
         db.groupStyle }, ":")
@@ -1343,6 +1417,34 @@ function View:Layout(warm)
             t:SetTextColor(P.warmGrey[1], P.warmGrey[2], P.warmGrey[3])
         end
         t:Show()
+        if seg.run.key then
+            if not t.button then
+                local header = CreateFrame("Button", nil, self.grid)
+                header:SetFrameLevel(self.grid:GetFrameLevel() + 2)
+                header:SetAllPoints(t)
+                header:SetScript("OnClick", function(b)
+                    local key = self.name .. "/" .. b.key
+                    db.collapsed[key] = not db.collapsed[key] or nil
+                    self:RequestLayout()
+                end)
+                header:SetScript("OnReceiveDrag", function(b)
+                    local kind, id = GetCursorInfo()
+                    if kind ~= "item" or b.key == "all" or InCombatLockdown() then return end
+                    db.manualCategories[id] = b.key
+                    ClearCursor()
+                    inventory.bags:RequestLayout()
+                    inventory.bank:RequestLayout()
+                end)
+                header:SetScript("OnEnter", function(b)
+                    ShowTip(b, b.key == "all" and "Click to collapse or expand." or
+                        "Click to collapse or expand. Drop an item here to assign its category.")
+                end)
+                header:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                t.button = header
+            end
+            t.button.key = seg.run.key
+            t.button:Show()
+        end
 
         if style == "cards" then
             PlaceCard(self:Card(si), self.grid, seg.x1 - 2, y - 1, w + 4, h + 3,
@@ -1384,6 +1486,13 @@ function View:Layout(warm)
             b:Show()
             self:FillButton(b, p.e.info, p.e)
             self.shown[b] = p.e
+            if not b.bagkeeperView then
+                b.bagkeeperView = self
+                b:HookScript("OnEnter", function() self:Similar() end)
+                b:HookScript("OnLeave", function()
+                    if self.similarID then self.similarID = nil self:ApplySearch() end
+                end)
+            end
         end
     end
     self.emptyText:SetShown(self.emptyMessage ~= nil)
@@ -1496,6 +1605,7 @@ end
 function View:Closed()
     if not self.active then return end
     self.active = nil
+    self.similarID = nil
     if self.search:GetText() ~= "" then self.search:SetText("") end
     self:MarkSeen(self:Collect())
     for b in pairs(self.shown) do
@@ -1550,6 +1660,10 @@ local function CreateView(name, titleText, cfg)
     close:SetScript("OnClick", function() self:SetOpen(false) end)
     self.close = close
     self.gear = GearButton(top)
+    self.gear:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    self.gear:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then inventory.Menu(self.gear, self) else OpenSettings() end
+    end)
 
     local search = CreateFrame("EditBox", name .. "SearchBox", top, "SearchBoxTemplate")
     self.search = search
@@ -1659,6 +1773,26 @@ end
 local bags, bank
 local watched = {}
 
+function inventory.RememberMoney()
+    local key = CharacterKey()
+    if key then
+        db.characters[key] = db.characters[key] or {}
+        db.characters[key].money = GetMoney()
+        local api = Syndicator and Syndicator.API
+        if api and api.IsReady() then db.characters[key].providerName = api.GetCurrentCharacter() end
+    end
+    return key
+end
+
+function inventory.RememberBags()
+    local key = inventory.RememberMoney()
+    local api = Syndicator and Syndicator.API
+    if key and not (api and api.IsReady()) then
+        local data = bags:Collect()
+        if data.ready then db.characters[key].bags = inventory.Snapshot(data) end
+    end
+end
+
 local function CloseBlizzardBags()
     if CloseBackpack then CloseBackpack() end
     for frame in pairs(watched) do
@@ -1671,7 +1805,47 @@ local function BuildBagWindow()
     bags = CreateView("BagkeeperFrame", "Bags", db)
     bags.maxTiles = NUM_BAGS + 1 + (REAGENT and 1 or 0)
 
-    function bags:Prepare() self:EnsureLiveButtons(BagList()) end
+    local equipped = {}
+    function bags:Prepare()
+        self:EnsureLiveButtons(BagList())
+        self.maxLead = db.bagSlots and (NUM_BAGS + (REAGENT and 1 or 0)) or 0
+    end
+    function bags:FooterLead(place)
+        for _, button in pairs(equipped) do button:Hide() end
+        if not db.bagSlots then return end
+        for _, bagID in ipairs(BagList()) do
+            if bagID > 0 and bagID ~= KEYRING then
+                local slot = C_Container.ContainerIDToInventoryID(bagID)
+                if slot then
+                    local b = equipped[bagID]
+                    if not b then
+                        b = CreateFrame("Button", nil, self.footer)
+                        b:SetSize(SLOT, SLOT)
+                        b.icon = b:CreateTexture(nil, "ARTWORK")
+                        b.icon:SetAllPoints()
+                        b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square")
+                        b:SetScript("OnEnter", function(frame)
+                            GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
+                            if GetInventoryItemID("player", slot) then GameTooltip:SetInventoryItem("player", slot)
+                            else GameTooltip:SetText("Empty bag slot") end
+                            GameTooltip:Show()
+                        end)
+                        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                        local function Pickup()
+                            if not InCombatLockdown() then PickupInventoryItem(slot) end
+                        end
+                        b:RegisterForDrag("LeftButton")
+                        b:SetScript("OnDragStart", Pickup)
+                        b:SetScript("OnReceiveDrag", Pickup)
+                        b:SetScript("OnClick", Pickup)
+                        equipped[bagID] = b
+                    end
+                    b.icon:SetTexture(GetInventoryItemTexture("player", slot) or "Interface\\PaperDoll\\UI-PaperDoll-Slot-Bag")
+                    place(b)
+                end
+            end
+        end
+    end
     function bags:Collect()
         local data = CollectLive(BagList())
         data.ready = self.inWorld and data.ready and SlotCount(0) > 0
@@ -1680,7 +1854,26 @@ local function BuildBagWindow()
     bags.ButtonFor = View.LiveButtonFor
     bags.TileFor = View.LiveTileFor
     function bags:FillButton(b, info, e) FillLive(b, info, e) end
-    function bags:UpdateMoney() self.footer.top:SetText(GetMoneyString(GetMoney(), true)) end
+    function bags:UpdateMoney()
+        self.footer.top:SetText(GetMoneyString(GetMoney(), true))
+    end
+    local wallet = CreateFrame("Button", nil, bags.footer)
+    wallet:SetAllPoints(bags.footer.top)
+    wallet:SetScript("OnEnter", function(button)
+        GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Gold and tracked currencies")
+        GameTooltip:AddLine(GetMoneyString(GetMoney(), true))
+        if C_CurrencyInfo and C_CurrencyInfo.GetBackpackCurrencyInfo then
+            for i = 1, 100 do
+                local currency = C_CurrencyInfo.GetBackpackCurrencyInfo(i)
+                if not currency or not currency.name then break end
+                GameTooltip:AddDoubleLine(currency.name, tostring(currency.quantity or 0))
+            end
+        end
+        GameTooltip:Show()
+    end)
+    wallet:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    wallet:SetScript("OnClick", function(button) inventory.Menu(button, bags) end)
     function bags:UpdateFooter() self:UpdateMoney() end
     function bags:OnShow()
         self.closePending = nil
@@ -1688,7 +1881,7 @@ local function BuildBagWindow()
     end
     function bags:OnHide()
         PlaySound(SOUNDKIT and SOUNDKIT.IG_BACKPACK_CLOSE or 863)
-        if not self.followingNative then
+        if not inventory.companion and not self.followingNative then
             if InCombatLockdown() then self.closePending = true else CloseBlizzardBags() end
         end
     end
@@ -1696,7 +1889,7 @@ local function BuildBagWindow()
     -- the Bank button, before the search box
     local bankButton = SmallButton(bags.top, "Bank", 46)
     bankButton.tip = "Open your bank. Away from a banker it shows what was in it last time."
-    bankButton:SetScript("OnClick", function() bank:Toggle() end)
+    bankButton:SetScript("OnClick", function() inventory.ToggleBank() end)
     bags.bankButton = bankButton
     bags:ApplyTheme()
 end
@@ -1710,9 +1903,14 @@ end
 -- Anywhere else: the copy saved at the last visit, read-only.
 --------------------------------------------------
 local bankOpen = false
+function inventory.ToggleBank()
+    if inventory.companion and bankOpen then Baganator.CallbackRegistry:TriggerEvent("BankShow")
+    else bank:Toggle() end
+end
 local parking, parked
 
 local function ParkBankFrame()
+    if inventory.companion then return end
     local f = _G.BankFrame
     if not f or parking or (InCombatLockdown() and f:IsProtected()) then return end
     parking = true
@@ -1751,6 +1949,7 @@ end
 
 local bankHooked = false
 local function HookBankFrame()
+    if inventory.companion then return end
     local f = _G.BankFrame
     if bankHooked or not f then return end
     bankHooked = true
@@ -1768,6 +1967,58 @@ local function HookBankFrame()
     f:HookScript("OnShow", AfterPlacement)
 end
 
+-- Syndicator stores one table per visited slot, including {} for an empty slot.
+-- It has no visit timestamp or reliable bag-family mask for every recorded tab.
+local function RecordedBank()
+    local api = Syndicator and Syndicator.API
+    if not (api and api.IsReady and api.IsReady() and api.GetCurrentCharacter and api.GetCharacter) then return end
+    local owner = api.GetCurrentCharacter()
+    local record = owner and api.GetCharacter(owner)
+    if not record then return end
+    local saved = { items = {}, tiles = {}, total = 0, free = 0, fromProvider = true }
+    local function ReadSlots(slots, bagID, family)
+        if type(slots) ~= "table" then return end
+        local empty = 0
+        for slot, item in pairs(slots) do
+            if type(slot) == "number" and type(item) == "table" then
+                if item.itemID then
+                    local cat = CategoryOf(bagID, item)
+                    saved.items[#saved.items + 1] = { bag = bagID, slot = slot, cat = cat, itemID = item.itemID,
+                        count = item.itemCount, link = item.itemLink, icon = item.iconTexture,
+                        quality = item.quality, bound = item.isBound }
+                    saved.total = saved.total + 1
+                elseif not next(item) then
+                    empty = empty + 1
+                    saved.total = saved.total + 1
+                end
+            end
+        end
+        if empty > 0 then
+            for _, tile in ipairs(saved.tiles) do
+                if tile.key == family then tile.count = tile.count + empty return end
+            end
+            saved.tiles[#saved.tiles + 1] = { key = family, count = empty }
+        end
+    end
+    for index, tab in ipairs(record.bankTabs or {}) do
+        ReadSlots(tab.slots, BAG_INDEX["CharacterBankTab_" .. index] or index, index == 1 and 0 or "unknown")
+    end
+    if saved.total == 0 then
+        for index, slots in ipairs(record.bank or {}) do
+            ReadSlots(slots, index == 1 and (BAG_INDEX.Bank or -1) or NUM_BAGS + index - 1, index == 1 and 0 or "unknown")
+        end
+    end
+    if saved.total == 0 then return end
+    saved.free = saved.total - #saved.items
+    return saved
+end
+
+local bankRetry, retryCount = nil, 0
+local function ResetBankRetry()
+    if bankRetry then bankRetry:Cancel() bankRetry = nil end
+    retryCount = 0
+end
+
 local function ReadBank()
     local data = CollectLive(BankList())
     if BAG_INDEX.CharacterBankTab_1 and SlotCount(BAG_INDEX.CharacterBankTab_1) == 0 then data.ready = false end
@@ -1780,23 +2031,23 @@ local function ReadBank()
         end
     end
     local key = CharacterKey()
-    if not (key and data.ready) then return data end
+    if not (key and data.ready) then
+        -- A banker can open before the character, tab list and item slots are ready.
+        -- Recheck even when a second BAG_UPDATE never comes or the compact view is closed.
+        if bankOpen and not bankRetry and retryCount < 6 then
+            retryCount = retryCount + 1
+            bankRetry = C_Timer.NewTimer(min(2, 0.15 * 2 ^ (retryCount - 1)), function()
+                bankRetry = nil
+                if bankOpen and ReadBank().ready then bank:RequestLayout() end
+            end)
+        end
+        return data
+    end
+    ResetBankRetry()
     -- Compare against the last visit before replacing that snapshot, including on the first
     -- update after login. Bank data can already be inaccessible at BANKFRAME_CLOSED.
     if not bank.baseline then bank:Track(data) end
-    local items = {}
-    for _, list in pairs(data.groups) do
-        for _, e in ipairs(list) do
-            local info = e.info
-            items[#items + 1] = {
-                bag = e.bag, slot = e.slot, cat = e.category, itemID = info.itemID,
-                link = info.hyperlink, icon = info.iconFileID, quality = info.quality,
-                count = info.stackCount, bound = info.isBound,
-            }
-        end
-    end
-    db.banks[key] = { time = time(), free = data.free, total = data.total, items = items, tiles = data.tiles,
-                      mainFree = data.mainFree, mainTotal = data.mainTotal }
+    db.banks[key] = inventory.Snapshot(data)
     return data
 end
 
@@ -1825,6 +2076,10 @@ local function BuildBankWindow()
         end
         local data = { groups = NewGroups(), emptyList = {}, tiles = {}, free = 0, total = 0, cells = 0 }
         local saved = db.banks[CharacterKey()]
+        if not (type(saved) == "table" and ((saved.total or 0) > 0 or (saved.items and next(saved.items)))) then
+            saved = RecordedBank()
+        end
+        self.displayedBank = saved
         if type(saved) ~= "table" or (not saved.items and not saved.total) then
             self.emptyMessage = bankOpen and "Waiting for bank data."
                 or "Bagkeeper hasn't seen your bank yet. Visit a banker once and it will remember what's inside."
@@ -1835,7 +2090,7 @@ local function BuildBankWindow()
         for i, s in ipairs(saved.items or {}) do
             if s.itemID then
                 local info = { itemID = s.itemID, hyperlink = s.link, iconFileID = s.icon, quality = s.quality,
-                               stackCount = s.count, isBound = s.bound }
+                               stackCount = s.count, isBound = s.bound, hasNoValue = s.hasNoValue }
                 if not info.hyperlink and C_Item.GetItemInfo then
                     local _, link, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(s.itemID)
                     info.hyperlink, info.quality, info.iconFileID = link, info.quality or quality, info.iconFileID or icon
@@ -1844,6 +2099,7 @@ local function BuildBankWindow()
                 -- Older copies stored the displayed category, which could depend on the toggles.
                 if not saved.tiles and cat ~= "quest" then cat = CategoryOf(s.bag, info) end
                 local e = MakeEntry(s.bag or 0, s.slot or i, info, Shown(cat))
+                e.inSet = s.inSet
                 tinsert(data.groups[e.cat], e)
                 occupied = occupied + 1
             end
@@ -1851,7 +2107,7 @@ local function BuildBankWindow()
         data.free = saved.free or max(0, (saved.total or 0) - occupied)
         data.total = max(saved.total or 0, occupied + data.free)
         data.cells = data.total
-        data.ready = data.total > 0 and data.total == occupied + data.free
+        data.ready = not saved.fromProvider and data.total > 0 and data.total == occupied + data.free
         -- Older copies have only the total free count; the next visit records the bag types.
         data.tiles = saved.tiles or (data.free > 0 and { { key = 0, count = data.free } } or {})
         data.mainFree, data.mainTotal = saved.mainFree, saved.mainTotal
@@ -1909,8 +2165,16 @@ local function BuildBankWindow()
             footer.top:SetText("At the banker")
             footer.top:SetTextColor(c[1], c[2], c[3])
         else
-            local saved = db.banks[CharacterKey()]
-            footer.top:SetText(type(saved) == "table" and ("Saved " .. Ago(saved.time)) or "Not saved yet")
+            local saved = self.displayedBank
+            if saved and saved.fromProvider then
+                footer.top:SetText("Recorded by Syndicator")
+                footer.free:SetText(("%d / %d occupied"):format(#saved.items, saved.total))
+                footer.free:SetTextColor(P.warmGrey[1], P.warmGrey[2], P.warmGrey[3])
+            elseif saved then
+                footer.top:SetText(saved.time and ("Saved " .. Ago(saved.time)) or "Saved bank")
+            else
+                footer.top:SetText(bankOpen and "Waiting for bank data" or "Not saved yet")
+            end
             footer.top:SetTextColor(P.warmGrey[1], P.warmGrey[2], P.warmGrey[3])
         end
     end
@@ -2321,6 +2585,9 @@ local function BuildSettings()
         bags:ApplyGeometry()
         bank:ApplyGeometry()
     end)
+    local toolsButton = SmallButton(body, "Inventory tools", 132)
+    toolsButton:SetPoint("LEFT", reset, "RIGHT", 10, 0)
+    toolsButton:SetScript("OnClick", function() inventory.Menu(toolsButton, bags) end)
     local done = SmallButton(body, "Done", 80)
     done:SetPoint("BOTTOMRIGHT", -16, 16)
     done:SetScript("OnClick", function() f:Hide() end)
@@ -2402,6 +2669,10 @@ end
 
 local syncQueued = false
 local function Sync()
+    if inventory.companion then
+        if bags.pendingOpen ~= nil then bags:SetOpen(bags.pendingOpen) end
+        return
+    end
     if syncQueued then return end
     syncQueued = true
     C_Timer.After(0, function()
@@ -2426,6 +2697,7 @@ local function WatchFrame(frame)
 end
 
 local function WatchContainers()
+    if inventory.companion then return end
     WatchFrame(_G.ContainerFrameCombinedBags)
     for i = 1, (NUM_CONTAINER_FRAMES or 13) do
         WatchFrame(_G["ContainerFrame" .. i])
@@ -2459,21 +2731,35 @@ local function OnEvent(_, event, ...)
     if event == "PLAYER_LOGIN" then
         LoadDB()
         if C_AddOns.IsAddOnLoaded("Baganator") then
-            print("|cffcc9957Bagkeeper:|r Baganator is enabled, so Bagkeeper stays off. Disable one of the two.")
-            return
+            if not (Baganator and Baganator.API and Baganator.API.RegisterRegion and Baganator.CallbackRegistry
+                and Syndicator and Syndicator.API) then
+                print("|cffcc9957Bagkeeper:|r This Baganator installation cannot share its bag controls.")
+                return
+            end
+            inventory.companion = true
         end
         heavyOK = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo("heavybronze-frame-basic") ~= nil or false
+        inventory.rules = inventory.MakeRules(db.customCategories)
         BuildBagWindow()
         BuildBankWindow()
+        inventory.Initialize(db, bags, bank, function()
+            inventory.rules = inventory.MakeRules(db.customCategories)
+            BothViews("ApplyGeometry")
+            ApplyAllThemes()
+            if not db.showSimilar then bags:Similar() bank:Similar() end
+            if settings and settings:IsShown() then settings:GetScript("OnShow")(settings) end
+        end, function() return bankOpen end)
         BuildSettings()
+        inventory.InstallTooltips(db, CharacterKey, BagList)
         RegisterOptionsEntry()
         ApplyAllThemes()
-        TakeOverBlizzardBags()
-        HookBankFrame()
+        if inventory.companion then inventory.ConnectBaganator()
+        else TakeOverBlizzardBags() HookBankFrame() end
         for _, e in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "BAG_UPDATE", "BAG_UPDATE_DELAYED", "USE_COMBINED_BAGS_CHANGED",
-                             "ITEM_LOCK_CHANGED", "BAG_UPDATE_COOLDOWN", "PLAYER_MONEY",
+                             "ITEM_LOCK_CHANGED", "BAG_UPDATE_COOLDOWN", "PLAYER_MONEY", "MODIFIER_STATE_CHANGED",
                              "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_LOG_UPDATE", "UNIT_QUEST_LOG_CHANGED", "PLAYER_REGEN_ENABLED",
-                             "GET_ITEM_INFO_RECEIVED", "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
+                             "GET_ITEM_INFO_RECEIVED", "PLAYER_EQUIPMENT_CHANGED", "EQUIPMENT_SETS_CHANGED", "PLAYER_LEVEL_UP",
+                             "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
                              "PLAYERBANKSLOTS_CHANGED", "PLAYERBANKBAGSLOTS_CHANGED", "BANK_TABS_CHANGED",
                              "BANK_TAB_SETTINGS_UPDATED", "BAG_CONTAINER_UPDATE" }) do
             pcall(events.RegisterEvent, events, e)
@@ -2481,18 +2767,22 @@ local function OnEvent(_, event, ...)
     elseif event == "ADDON_LOADED" then
         if bankOpen and not bankHooked then HookBankFrame() ParkBankFrame() end
     elseif event == "PLAYER_LOGOUT" then
-        if bags.active then bags:MarkSeen(bags:Collect()) end
+        local data, key = bags:Collect(), inventory.RememberMoney()
+        if key and data.ready then db.characters[key].bags = inventory.Snapshot(data) end
+        if bags.active then bags:MarkSeen(data) end
         if bank.active then bank:MarkSeen(bank:Collect()) end
     elseif event == "BANKFRAME_OPENED" then
+        if inventory.companion and bank.frame:IsShown() then bank:SetOpen(false) end
         bankOpen = true
         HookBankFrame()
         ParkBankFrame()
         ReadBank()
         if bank.frame:IsShown() then bank:RequestLayout() end
-        bank:SetOpen(true)
+        if not inventory.companion then bank:SetOpen(true) end
     elseif event == "BANKFRAME_CLOSED" then
         if bankOpen then
             bankOpen = false
+            ResetBankRetry()
             bank:SetOpen(false)
             ParkBankFrame()
             if not InCombatLockdown() then bank:Layout(true) end
@@ -2534,6 +2824,8 @@ local function OnEvent(_, event, ...)
         local bag, slot = ...
         if bag and slot then BothViews("RefreshSlot", bag, slot) end
         if bankOpen and bag == TABS_BAG then bank:RequestLayout() end
+    elseif event == "MODIFIER_STATE_CHANGED" then
+        if db.showSimilar then BothViews("Similar") end
     elseif event == "BAG_UPDATE_COOLDOWN" then
         BothViews("RefreshCooldowns")
     elseif event == "PLAYER_MONEY" then
@@ -2550,20 +2842,46 @@ events:SetScript("OnEvent", OnEvent)
 
 local function Say(msg) print("|cffcc9957Bagkeeper:|r " .. msg) end
 
+BINDING_HEADER_BAGKEEPER = "Bagkeeper"
+BINDING_NAME_BAGKEEPER_TOGGLE = "Toggle compact bags"
+BINDING_NAME_BAGKEEPER_BANK = "Toggle bank"
+BINDING_NAME_BAGKEEPER_SEARCH = "Search bags"
+BINDING_NAME_BAGKEEPER_ACCOUNT = "Browse account inventory"
+
+function Bagkeeper_FocusSearch()
+    if not bags then return end
+    if not bags.frame:IsShown() then
+        if inventory.companion then inventory.ToggleCompact() else OpenAllBags() end
+    end
+    C_Timer.After(0, function()
+        if bags.frame:IsVisible() then bags.search:SetFocus() bags.search:HighlightText() end
+    end)
+end
+
 SLASH_BAGKEEPER1 = "/bagkeeper"
 SLASH_BAGKEEPER2 = "/bk"
 SlashCmdList.BAGKEEPER = function(msg)
-    if not bags then Say("not running (is Baganator enabled?)") return end
+    if not bags then Say("Bagkeeper is not ready.") return end
     local cmd = (msg or ""):lower():match("^(%S*)")
     if cmd == "" then
-        ToggleAllBags()
+        if inventory.companion then inventory.ToggleCompact() else ToggleAllBags() end
+    elseif cmd == "tools" then
+        inventory.Menu(UIParent, bags)
+    elseif cmd == "find" or cmd == "browse" then
+        inventory.Browse(nil, inventory.Trim(msg:match("^%S+%s*(.*)$")))
+    elseif cmd == "search" then
+        if not bags.frame:IsShown() then
+            if inventory.companion then inventory.ToggleCompact() else OpenAllBags() end
+        end
+        bags.search:SetText(inventory.Trim(msg:match("^%S+%s*(.*)$")))
     elseif cmd == "bank" then
-        bank:Toggle()
+        inventory.ToggleBank()
     elseif cmd == "config" or cmd == "settings" or cmd == "options" then
         OpenSettings()
     else
         Say("/bagkeeper (or /bk) - open or close the bags")
         Say("/bagkeeper bank - open or close the bank (saved copy away from a banker)")
+        Say("/bk tools - inventory tools, /bk find [text] - account inventory, /bk search <text> - search bags")
         Say("/bagkeeper config - settings")
     end
 end

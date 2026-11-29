@@ -1,7 +1,13 @@
 # Bagkeeper
 
-## Unreleased
+## 0.2.0
 
+- The Bank button can show the current character's recorded Syndicator tabs before Bagkeeper's first successful bank visit. A banker visit now retries the snapshot if character or slot data arrives late.
+- Added saved searches, property filters, custom category rules, manual item assignments and collapsible category headers.
+- Added an account inventory browser, holdings in tooltips, a wallet and access to recorded Syndicator locations.
+- Added category and search-result transfers at the bank, mailbox, merchant and trade window.
+- Added equipped bag slots, a single-group view, optional item markers and highlights, layout profiles with sharing and keyboard shortcuts.
+- When both addons are enabled, the Bagkeeper button opens the compact backpack from Baganator. Its normal bag and bank controls remain available.
 - A category that starts at the left edge and runs over several rows now stays in one box, with no gap or repeated name between its rows.
 - Junk items show the gold coin in the corner, as in the default bags, and always, not only at a merchant.
 

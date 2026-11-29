@@ -4,8 +4,11 @@
 ## Version: @project-version@
 ## X-Curse-Project-ID: 1835671
 ## SavedVariables: BagkeeperDB
-## OptionalDeps: FlareUI
+## OptionalDeps: FlareUI, Syndicator, Baganator
 ## IconTexture: Interface\Icons\INV_Misc_Bag_10
 ## AddonCompartmentFunc: Bagkeeper_OpenSettings
 
+Inventory.lua
+Actions.lua
+InventoryTools.lua
 Bagkeeper.lua
