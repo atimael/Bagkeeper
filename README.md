@@ -4,7 +4,7 @@ A bag addon for **WoW Forever**. It displays items by category in a compact wind
 
 ## Features
 - **Categories:** Quest, Equipment, Consumables, Trade Goods, Recipes, Bags, Ammo, Keys, Miscellaneous and Junk. Turn one off and its items go to Miscellaneous. Each empty-slot family starts on its own row.
-- **A fixed-size window:** looting, selling and moving items never resize it, and there's no scrolling.
+- **Window size:** the width follows your column setting. The footer sits beneath the last visible row.
 - **Themes:** FlareUI, Forever, Modern and Blizzard.
 - **Layout settings:** icon size, slot and category spacing, name size, each category on its own row, and boxes, lines or plain.
 - **Columns:** drag the window's corner, or use the slider in settings.

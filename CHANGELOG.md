@@ -1,5 +1,10 @@
 # Bagkeeper
 
+## 0.2.2
+
+- New-item highlights use a pink outline inside the slot. Search matches use a separate inner outline. Reacquired stacks and loot received just before closing the window can now highlight on the next open.
+- Bag and bank windows fit the visible rows after inventory changes. Saved heights from earlier versions no longer leave a gap above the footer.
+
 ## 0.2.1
 
 - At a banker, use **Deposit reagents** in the bank footer or the backpack's inventory tools to move crafting reagents into your character bank.

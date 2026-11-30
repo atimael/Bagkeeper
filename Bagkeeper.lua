@@ -4,9 +4,7 @@ local ADDON_NAME, inventory = ...
 -- BAGKEEPER
 -- Bag and bank windows, items grouped by category, in four looks: FlareUI, Forever, Modern and
 -- Blizzard.
--- No scrolling and no jumping: categories flow one after another through a single grid with a small
--- name tag where each begins. The grid reserves room for the slots and the category breaks.
--- Its size follows capacity and layout settings, never what is in the bags.
+-- Categories flow through a fixed-width grid. Its height follows the last visible row.
 -- Live item buttons are Blizzard's own ContainerFrameItemButtonTemplate under a plain holder frame
 -- whose ID is the bag, as FlareUI does for its keyring section: clicking, dragging, selling, using and
 -- moving items to and from the bank all run Blizzard's code.
@@ -169,6 +167,7 @@ local function LoadDB()
     db.shade = nil
     db.bankWindow.columns = floor(max(MIN_COLS, min(MAX_COLS, db.bankWindow.columns)))
     db.rows, db.rowsKey, db.bankWindow.rows, db.bankWindow.rowsKey = nil, nil, nil, nil
+    db.gridH, db.gridKey, db.bankWindow.gridH, db.bankWindow.gridKey = nil, nil, nil, nil
 end
 
 -- WoW Forever reports an empty realm name, so the key is then "Name-". Without a key there is no
@@ -351,14 +350,12 @@ end
 -- Every bag's items and free space, live from the game. Returns
 --   groups: category -> entries; emptyList: one entry per empty slot;
 --   tiles: one per bag type (the first empty slot and how many); free; total;
---   cells: capacity, including the keyring even when it has no keys
 local function CollectLive(bagList)
     local groups, emptyList, tiles, byKey = NewGroups(), {}, {}, {}
-    local free, total, cells, ready = 0, 0, 0, true
+    local free, total, ready = 0, 0, true
     local mainFree, mainTotal = 0, 0   -- general bags only: what any item can go into
     for _, bag in ipairs(bagList) do
         local slots = SlotCount(bag)
-        cells = cells + slots
         local reported, family
         if slots > 0 then reported, family = C_Container.GetContainerNumFreeSlots(bag) end
         local before = free
@@ -401,7 +398,7 @@ local function CollectLive(bagList)
     end
     -- the general bags' free space first, then special bags, the crafting bag last
     sort(tiles, function(a, b) return FamilyRank(a.key) < FamilyRank(b.key) end)
-    return { groups = groups, emptyList = emptyList, tiles = tiles, free = free, total = total, cells = cells,
+    return { groups = groups, emptyList = emptyList, tiles = tiles, free = free, total = total,
              mainFree = mainFree, mainTotal = mainTotal, live = true, ready = ready and total > 0 }
 end
 
@@ -431,6 +428,27 @@ local function FreeTip(b)
         GameTooltip:AddLine("Drop an item here to put it in this bag.", P.warmGrey[1], P.warmGrey[2], P.warmGrey[3], true)
     end
     GameTooltip:Show()
+end
+
+-- Keep the entire highlight inside the button and above the slot rim. Both layers
+-- stay below the item markers and leave the centre of the icon untouched.
+local function HighlightRing(parent, inset, thickness, r, g, b, minAlpha, duration)
+    local ring = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    ring:SetFrameLevel(parent:GetFrameLevel() + 2)
+    ring:EnableMouse(false)
+    ring:SetPoint("TOPLEFT", parent, "TOPLEFT", inset, -inset)
+    ring:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -inset, inset)
+    ring:SetBackdrop({ edgeFile = WHITE, edgeSize = thickness })
+    ring:SetBackdropBorderColor(r, g, b, 1)
+    local pulse = ring:CreateAnimationGroup()
+    pulse:SetLooping("BOUNCE")
+    local fade = pulse:CreateAnimation("Alpha")
+    fade:SetFromAlpha(1)
+    fade:SetToAlpha(minAlpha)
+    fade:SetDuration(duration)
+    fade:SetSmoothing("IN_OUT")
+    ring:Hide()
+    return ring, pulse
 end
 
 local function SkinButton(b)
@@ -475,50 +493,8 @@ local function SkinButton(b)
     b.bagkeeperGearMark:SetPoint("TOPLEFT", 2, -2)
     b.bagkeeperGearMark:SetTextColor(0.45, 1, 0.45)
     b.bagkeeperBound:Hide()
-    -- New items: a soft pink glow that breathes, until the window closes. Pink is no item quality,
-    -- quest or junk colour, so it never reads as one.
-    local glow = ov:CreateTexture(nil, "OVERLAY", nil, 2)
-    glow:SetPoint("TOPLEFT", -6, 6)
-    glow:SetPoint("BOTTOMRIGHT", 6, -6)
-    glow:SetAtlas("bags-glow-white")
-    if not glow:GetAtlas() then glow:SetTexture("Interface\\Buttons\\CheckButtonHilight") end
-    glow:SetVertexColor(1, 0.3, 0.75)
-    glow:SetBlendMode("ADD")
-    glow:Hide()
-    local pulse = glow:CreateAnimationGroup()
-    pulse:SetLooping("BOUNCE")
-    local fade = pulse:CreateAnimation("Alpha")
-    fade:SetFromAlpha(1)
-    fade:SetToAlpha(0.35)
-    fade:SetDuration(0.9)
-    fade:SetSmoothing("IN_OUT")
-    b.bagkeeperNew, b.bagkeeperPulse = glow, pulse
-    -- Search matches: a bright white glow over everything else that swells and fades, quicker
-    -- than the new-item glow so the two never read as the same thing
-    local hit = ov:CreateTexture(nil, "OVERLAY", nil, 3)
-    hit:SetPoint("TOPLEFT", -8, 8)
-    hit:SetPoint("BOTTOMRIGHT", 8, -8)
-    hit:SetAtlas("bags-glow-white")
-    if not hit:GetAtlas() then hit:SetTexture("Interface\\Buttons\\CheckButtonHilight") end
-    hit:SetBlendMode("ADD")
-    hit:Hide()
-    local hitPulse = hit:CreateAnimationGroup()
-    hitPulse:SetLooping("BOUNCE")
-    local hitFade = hitPulse:CreateAnimation("Alpha")
-    hitFade:SetFromAlpha(1)
-    hitFade:SetToAlpha(0.2)
-    hitFade:SetDuration(0.5)
-    hitFade:SetSmoothing("IN_OUT")
-    local hitSwell = hitPulse:CreateAnimation("Scale")
-    if hitSwell.SetScaleFrom then
-        hitSwell:SetScaleFrom(1.1, 1.1)
-        hitSwell:SetScaleTo(0.9, 0.9)
-    else
-        hitSwell:SetScale(0.82, 0.82)
-    end
-    hitSwell:SetDuration(0.5)
-    hitSwell:SetSmoothing("IN_OUT")
-    b.bagkeeperHit, b.bagkeeperHitPulse = hit, hitPulse
+    b.bagkeeperNew, b.bagkeeperPulse = HighlightRing(ov, 1, 2, 1, 0.3, 0.75, 0.70, 0.9)
+    b.bagkeeperHit, b.bagkeeperHitPulse = HighlightRing(ov, 3, 1, 1, 1, 1, 0.65, 0.5)
     if b.UpdateNewItem then hooksecurefunc(b, "UpdateNewItem", HideBlizzardNew) end
     b:HookScript("OnShow", HideBlizzardNew)
     b:HookScript("OnHide", function(self)
@@ -1053,11 +1029,13 @@ function View:ApplySearch()
         local unavailable = inventory.features.contextFade and entry.info and entry.info.isBound and
             ((SendMailFrame and SendMailFrame:IsVisible()) or (TradeFrame and TradeFrame:IsVisible()))
         b:SetAlpha(match and (unavailable and 0.45 or 1) or 0.22)
-        -- matches glow and pulse; all of them restart together so they pulse in step
         local hit = (searching or self.similarID) and match and true or false
         b.bagkeeperHit:SetShown(hit)
-        b.bagkeeperHitPulse:Stop()
-        if hit then b.bagkeeperHitPulse:Play() end
+        if hit then
+            if not b.bagkeeperHitPulse:IsPlaying() then b.bagkeeperHitPulse:Play() end
+        elseif b.bagkeeperHitPulse:IsPlaying() then
+            b.bagkeeperHitPulse:Stop()
+        end
     end
 end
 
@@ -1142,8 +1120,8 @@ function View:Rule(i)
     return r
 end
 
--- The baseline belongs to the last close, independent of the bank snapshot, which can change
--- while the window is still open. An incomplete read must never become the starting inventory.
+-- The baseline counts copies still owned from the last acknowledged display.
+-- Spending a stack lowers that count so reacquiring copies can light them again.
 function View:Track(data)
     if not data.ready then return end
     local key = CharacterKey()
@@ -1151,16 +1129,23 @@ function View:Track(data)
     local totals = TotalsOf(data.groups)
     self.nextRecentExpiry=nil
     local now=time()
-    local seen = db.seen[key]
-    self.baseline = self.baseline or (seen and seen[self.name])
-        or (self.InitialBaseline and self:InitialBaseline()) or totals
+    if not self.baseline then
+        local seen = db.seen[key] or {}
+        db.seen[key] = seen
+        self.baseline = seen[self.name] or (self.InitialBaseline and self:InitialBaseline()) or CopyTable(totals)
+        seen[self.name] = self.baseline
+    end
+    local previous = self.lastTotals or self.baseline
+    for id, count in pairs(self.baseline) do
+        if (totals[id] or 0) < count then self.baseline[id] = totals[id] end
+    end
     for _, list in pairs(data.groups) do
         for _, e in ipairs(list) do
             local id = e.info.itemID
             e.isNew = totals[id] > (self.baseline[id] or 0)
             if inventory.features.recent then
                 self.recentTimes = self.recentTimes or {}
-                if totals[id] > ((self.lastTotals or self.baseline)[id] or 0)
+                if totals[id] > (previous[id] or 0)
                     and (inventory.features.includeOwned or (self.baseline[id] or 0) == 0) then self.recentTimes[id] = now end
                 local expiry = self.recentTimes[id] and self.recentTimes[id]+inventory.features.recentMinutes*60
                 e.recent = expiry and expiry>now
@@ -1172,16 +1157,18 @@ function View:Track(data)
     self.lastTotals = totals
 end
 
-function View:MarkSeen(data)
-    if not data.ready then return end
-    self:Track(data)
-    if not self.lastTotals then return end
-    self.baseline = self.lastTotals
+-- A loot event may arrive after the last draw but before Close. Acknowledge only
+-- the quantities the player had an opportunity to see in this open window.
+function View:MarkSeen()
     local key = CharacterKey()
-    if key then
-        db.seen[key] = db.seen[key] or {}
-        db.seen[key][self.name] = self.baseline
+    if not key or not self.presentedTotals then return end
+    self.baseline = CopyTable(self.presentedTotals)
+    for id, count in pairs(self.baseline) do
+        if (self.lastTotals[id] or 0) < count then self.baseline[id] = self.lastTotals[id] end
     end
+    db.seen[key] = db.seen[key] or {}
+    db.seen[key][self.name] = self.baseline
+    self.presentedTotals = nil
 end
 
 function View:RefreshFooter(data)
@@ -1226,6 +1213,7 @@ function View:RefreshInPlace(data)
     if self.RefreshBankSlots then self:RefreshBankSlots() end
     self:RefreshFooter(data)
     self:ApplySearch()
+    if data.ready and self.frame:IsVisible() then self.presentedTotals = self.lastTotals end
 end
 
 function View:Layout(warm)
@@ -1423,31 +1411,15 @@ function View:Layout(warm)
         end
     end
 
-    -- The grid's height: what this layout needs, and at least room for every slot. It only grows
-    -- while the bags and the layout settings stay the same (saved), so items moving in and out
-    -- never make the window jump; it fits itself again when a setting or the bag slots change.
     local function RowBottom(r) return rowTop[r] + rowLab[r] + S end
     local usedH = #segs > 0 and RowBottom(row) or 0
-    local gridH = max(usedH, (self.minRows or 1) * m.rowH - G, ceil(data.cells / cols) * m.rowH - G)
-    local key = table.concat({ "b", data.cells, cols, S, G, m.CG, L, db.newRow and 1 or 0, db.emptyEach and 1 or 0,
-        db.groupStyle }, ":")
-    if self.cfg.gridKey == key and type(self.cfg.gridH) == "number" then gridH = max(gridH, self.cfg.gridH) end
-    self.cfg.gridH, self.cfg.gridKey = gridH, key
-    -- The text owns the right end of the last footer row. Reserve rows for all possible tiles
-    -- so a bag filling up, or the purchase button disappearing, cannot change the height.
-    local footSlots = (self.maxLead or 0) + (db.emptyEach and 0 or self.maxTiles)
-    local textSlots = min(cols, ceil(130 / step))
-    local footRows = max(1, ceil((footSlots + textSlots) / cols))
-    local foot = m.foot + (footRows - 1) * step
+    local gridH = max(usedH, (self.minRows or 1) * m.rowH - G)
     local f = self.frame
     f:SetWidth(WindowWidth(cols))
-    f:SetHeight(WindowHeight(gridH, foot))
     self.grid:SetSize(width, gridH)
-    self.footer:SetHeight(foot)
     self.footer.top:ClearAllPoints()
     -- (clear of the corner grip)
     self.footer.top:SetPoint("RIGHT", self.footer, "BOTTOMRIGHT", -(PAD + 14), m.foot / 2 + 8)
-    PlaceDivider(self.footDivider, f, "BOTTOM", foot)
 
     local accent, sepC = theme.accent, theme.sep
     local style = db.groupStyle
@@ -1589,10 +1561,18 @@ function View:Layout(warm)
             end
         end
     end
+    -- Leave the right side of the last footer row free for the balance or bank controls.
+    local textSlots = min(cols, ceil(130 / step))
+    local footRows = max(1, ceil((fi + textSlots) / cols))
+    local foot = m.foot + (footRows - 1) * step
+    self.footer:SetHeight(foot)
+    f:SetHeight(WindowHeight(gridH, foot))
+    PlaceDivider(self.footDivider, f, "BOTTOM", foot)
     self:RefreshFooter(data)
     self:ApplySearch()
     inventory.AttachNavigation(self)
     inventory.PlaceRegions(self)
+    if data.ready and self.frame:IsVisible() then self.presentedTotals = self.lastTotals end
 end
 
 function View:RequestLayout()
@@ -1672,7 +1652,7 @@ function View:Closed()
     self.active = nil
     self.similarID = nil
     if self.search:GetText() ~= "" then self.search:SetText("") end
-    self:MarkSeen(self:Collect())
+    self:MarkSeen()
     for b in pairs(self.shown) do
         if b.bagkeeperPulse:IsPlaying() then b.bagkeeperPulse:Stop() end
         b.bagkeeperNew:Hide()
@@ -1868,12 +1848,10 @@ end
 
 local function BuildBagWindow()
     bags = CreateView("BagkeeperFrame", "Bags", db)
-    bags.maxTiles = NUM_BAGS + 1 + (REAGENT and 1 or 0)
 
     local equipped = {}
     function bags:Prepare()
         self:EnsureLiveButtons(BagList())
-        self.maxLead = db.bagSlots and (NUM_BAGS + (REAGENT and 1 or 0)) or 0
     end
     function bags:FooterLead(place)
         for _, button in pairs(equipped) do button:Hide() end
@@ -2119,7 +2097,7 @@ local function ReadBank()
     ResetBankRetry()
     -- Compare against the last visit before replacing that snapshot, including on the first
     -- update after login. Bank data can already be inaccessible at BANKFRAME_CLOSED.
-    if not bank.baseline then bank:Track(data) end
+    if not bank.baseline or not bank.frame:IsVisible() then bank:Track(data) end
     db.banks[key] = inventory.Snapshot(data)
     return data
 end
@@ -2134,7 +2112,6 @@ end
 local function BuildBankWindow()
     bank = CreateView("BagkeeperBankFrame", "Bank", db.bankWindow)
     bank.pool, bank.poolUsed = {}, 0
-    bank.maxLead, bank.maxTiles = 8, 9
     function bank:ModeChanged() return (self.laidOutLive == true) ~= bankOpen end
 
     function bank:Prepare()
@@ -2147,7 +2124,7 @@ local function BuildBankWindow()
             local live = ReadBank()
             if live.ready then return live end
         end
-        local data = { groups = NewGroups(), emptyList = {}, tiles = {}, free = 0, total = 0, cells = 0 }
+        local data = { groups = NewGroups(), emptyList = {}, tiles = {}, free = 0, total = 0 }
         local saved = db.banks[CharacterKey()]
         if not (type(saved) == "table" and ((saved.total or 0) > 0 or (saved.items and next(saved.items)))) then
             saved = RecordedBank()
@@ -2179,7 +2156,6 @@ local function BuildBankWindow()
         end
         data.free = saved.free or max(0, (saved.total or 0) - occupied)
         data.total = max(saved.total or 0, occupied + data.free)
-        data.cells = data.total
         data.ready = not saved.fromProvider and data.total > 0 and data.total == occupied + data.free
         -- Older copies have only the total free count; the next visit records the bag types.
         data.tiles = saved.tiles or (data.free > 0 and { { key = 0, count = data.free } } or {})
@@ -2856,8 +2832,8 @@ local function OnEvent(_, event, ...)
     elseif event == "PLAYER_LOGOUT" then
         local data, key = bags:Collect(), inventory.RememberMoney()
         if key and data.ready then db.characters[key].bags = inventory.Snapshot(data) end
-        if bags.active then bags:MarkSeen(data) end
-        if bank.active then bank:MarkSeen(bank:Collect()) end
+        if bags.active then bags:MarkSeen() end
+        if bank.active then bank:MarkSeen() end
     elseif event == "BANKFRAME_OPENED" then
         if inventory.companion and bank.frame:IsShown() then bank:SetOpen(false) end
         bankOpen = true
@@ -2884,6 +2860,9 @@ local function OnEvent(_, event, ...)
     elseif event == "USE_COMBINED_BAGS_CHANGED" then
         WatchContainers()
     elseif event == "PLAYER_ENTERING_WORLD" or event == "BAG_UPDATE_DELAYED" or event == "PLAYER_REGEN_ENABLED" or event == "BAG_CONTAINER_UPDATE" then
+        if event == "BAG_UPDATE_DELAYED" and bags.inWorld and bags.baseline then
+            bags:Track(bags:Collect())
+        end
         if event == "PLAYER_ENTERING_WORLD" then
             bags.inWorld = true
             WatchContainers()
