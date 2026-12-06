@@ -1,5 +1,10 @@
 # Bagkeeper
 
+## 0.2.4
+
+- New loot now glows the first time you open your bags. Previously, a slow item load or free-slot count could leave an older layout visible, so the glow first appeared on the next open. Opening the window now shows the current contents immediately. Items that are still loading appear with their glow once their data arrives.
+- Categories no longer split between rows. If a category does not fit beside the previous one, it starts the next row. Only a category wider than the window wraps, and it stays in one box.
+
 ## 0.2.3
 
 - New-item highlights no longer miss items whose data arrives a moment after the bag update. Bagkeeper requests the missing data and redraws when it arrives.

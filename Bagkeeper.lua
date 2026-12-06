@@ -1158,12 +1158,20 @@ end
 -- The baseline counts copies still owned from the last acknowledged display.
 -- Spending a stack lowers that count so reacquiring copies can light them again.
 function View:Track(data)
+    local key = CharacterKey()
     if not data.ready then
         if data.live then self:Retry() end
+        -- Not every slot reads yet. Light what does read against the last acknowledged counts, but
+        -- change no counts: a slot still loading would look like an item used up.
+        if key and self.baseline then
+            local totals = TotalsOf(data.groups)
+            for _, list in pairs(data.groups) do
+                for _, e in ipairs(list) do e.isNew = totals[e.info.itemID] > (self.baseline[e.info.itemID] or 0) end
+            end
+        end
         return
     end
     self.retries = 0
-    local key = CharacterKey()
     if not key then return end
     local totals = TotalsOf(data.groups)
     self.nextRecentExpiry=nil
@@ -1265,7 +1273,12 @@ function View:Layout(warm)
     local data = self:Collect()
 
     self:Track(data)
-    if data.live and not data.ready and self.laidOutLive then
+    -- An open window waits for a slot that does not read yet rather than flicker, as the retry
+    -- follows shortly. A window being opened draws what is there now: the last drawing may be
+    -- old, and its contents would stand in for the new loot.
+    local opening = self.opening
+    self.opening = nil
+    if data.live and not data.ready and self.laidOutLive and not opening then
         self.dirty = true
         return
     end
@@ -1404,11 +1417,12 @@ function View:Layout(warm)
         end
     end
 
-    -- where everything goes: items flow left to right; a category starts after a gap (or on its own
-    -- row), and wraps to the next row when the row is full. A segment is one category's stretch of
-    -- one row: it gets the tag and the shading. The items set a segment's width; a name too long
-    -- for it is cut short (TagText). "Space between categories" is the gap beside a category
-    -- and, when a category starts a new row, the gap above it.
+    -- where everything goes: items flow left to right; a category starts after a gap when all of
+    -- it fits there, on the next row otherwise, and only one wider than a row wraps, in one box
+    -- from the left edge. A segment is one category's box: it gets the tag and the shading. The
+    -- items set a segment's width; a name too long for it is cut short (TagText). "Space between
+    -- categories" is the gap beside a category and, when a category starts a new row, the gap
+    -- above it.
     local m = M()
     local S, G, L, step = m.S, m.G, m.L, m.step
     local width = ContentWidth(cols)
@@ -1478,12 +1492,12 @@ function View:Layout(warm)
         -- a folded category or a section heading has no items to size it: its name does
         local named = run.heading or folded
         if x > 0 then
-            -- the next category goes beside this one only if its first stretch fits there: all its
-            -- items, or as many as it takes to show its name; empty slots always start at the
-            -- left edge, with one block per bag family;
+            -- the next category goes beside this one only if all of it fits there: a category is
+            -- never split between two rows, one that does not fit starts the next row, and one
+            -- wider than a row starts at the left edge and runs on in one box; empty slots always
+            -- start at the left edge, with one block per bag family;
             -- nothing goes beside a box of several rows, it would sit inside the box
-            local need = named and max(S, nameW)
-                or min(#run.list, max(1, ceil((nameW + G) / step))) * step - G
+            local need = named and max(S, nameW) or #run.list * step - G
             if db.newRow or run.newRow or runs[ri-1].heading or afterBox or run.quiet or runs[ri-1].quiet
                 or x + m.CG + need > width + 0.5 then NextRow(true)
             else x = x + m.CG end
@@ -1687,13 +1701,15 @@ function View:Layout(warm)
 end
 
 -- A slot can report its item a moment before the item's data, and no other event has to follow.
--- Look again shortly. An open window must not keep its previous items and highlights until the
--- next event, and a closed one must not miss a stack that was used up and then refilled.
+-- Look again shortly. An open window keeps looking for as long as it is open (every 0.2 s, then
+-- every second), so the loot and its highlight show as soon as the data comes. A closed one looks
+-- for 5 s, so it does not miss a stack that was used up and then refilled; opening starts over.
 function View:Retry()
-    if self.retryQueued or (self.retries or 0) >= 25 then return end
+    local open = self.frame:IsShown()
+    if self.retryQueued or (not open and (self.retries or 0) >= 25) then return end
     self.retries = (self.retries or 0) + 1
     self.retryQueued = true
-    C_Timer.After(0.2, function()
+    C_Timer.After(self.retries > 25 and 1 or 0.2, function()
         self.retryQueued = false
         if self.frame:IsShown() then self:Layout()
         elseif not self.baseline then self:Layout(true)
@@ -1884,6 +1900,7 @@ local function CreateView(name, titleText, cfg)
     f:SetScript("OnShow", function()
         if not self.active and self.OnShow then self:OnShow() end
         self.active = true
+        self.opening, self.retries = true, 0
         self:Layout()
     end)
     f:SetScript("OnHide", function()
@@ -2947,7 +2964,7 @@ local function OnEvent(_, event, ...)
         for _, e in ipairs({ "ADDON_LOADED", "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT", "BAG_UPDATE", "BAG_UPDATE_DELAYED", "USE_COMBINED_BAGS_CHANGED",
                              "ITEM_LOCK_CHANGED", "BAG_UPDATE_COOLDOWN", "PLAYER_MONEY", "MODIFIER_STATE_CHANGED",
                              "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_LOG_UPDATE", "UNIT_QUEST_LOG_CHANGED", "PLAYER_REGEN_ENABLED",
-                             "GET_ITEM_INFO_RECEIVED", "PLAYER_EQUIPMENT_CHANGED", "EQUIPMENT_SETS_CHANGED", "PLAYER_LEVEL_UP",
+                             "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT", "PLAYER_EQUIPMENT_CHANGED", "EQUIPMENT_SETS_CHANGED", "PLAYER_LEVEL_UP",
                              "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
                              "PLAYERBANKSLOTS_CHANGED", "PLAYERBANKBAGSLOTS_CHANGED", "BANK_TABS_CHANGED",
                              "BANK_TAB_SETTINGS_UPDATED", "BAG_CONTAINER_UPDATE" }) do
