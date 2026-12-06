@@ -3,7 +3,9 @@
 A bag addon for **WoW Forever**. It displays items by category in a compact window styled like FlareUI. Items stay in their original bag slots.
 
 ## Features
-- **Categories:** Quest, Equipment, Consumables, Trade Goods, Recipes, Bags, Ammo, Keys, Miscellaneous and Junk. Turn one off and its items go to Miscellaneous. Each empty-slot family starts on its own row.
+- **Categories:** Hearthstone, Keys, Quest, Equipment, Consumables, Trade Goods, Recipes, Bags, Miscellaneous, Junk and Ammo. The hearthstone (with the Cozy Sleeping Bag) and keys always come first and ammo always comes last, just above the empty slots. Within a category, items sort by quality, then item level. A category is as wide as its items: a name that does not fit is cut short, and its header's tooltip shows it in full. Turn a category off and its items go to Miscellaneous. Each empty-slot family starts on its own row.
+- **Ammo:** the name shows how full your quiver or ammo pouch is, such as `Ammo 14/14`. **Collapse ammo** (Display tab, or click the name) shows one tile per kind of ammo with its total count.
+- **Hide keys** (Display tab) removes keys from the bag window.
 - **Window size:** the width follows your column setting. The footer sits beneath the last visible row.
 - **Themes:** FlareUI, Forever, Modern and Blizzard.
 - **Layout settings:** icon size, slot and category spacing, name size, each category on its own row, and boxes, lines or plain.

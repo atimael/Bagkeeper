@@ -1,5 +1,15 @@
 # Bagkeeper
 
+## 0.2.3
+
+- New-item highlights no longer miss items whose data arrives a moment after the bag update. Bagkeeper requests the missing data and redraws when it arrives.
+- The Hearthstone category, with the hearthstone and the Cozy Sleeping Bag, and the Keys category always come first. Ammo always comes last, just above the empty slots.
+- The Ammo name shows how full your quiver or ammo pouch is, such as `Ammo 14/14`. **Collapse ammo** (Display tab, or click the name) shows one tile per kind of ammo with its total count.
+- **Hide keys** (Display tab, formerly "Hide keyring slots") hides every key in the bag window, wherever it is.
+- Items within each category sort by quality, then item level.
+- A category is as wide as its items. A name that does not fit is shortened, and the header tooltip shows the full name.
+- The guild bank's Bagkeeper button no longer covers the search box.
+
 ## 0.2.2
 
 - New-item highlights use a pink outline inside the slot. Search matches use a separate inner outline. Reacquired stacks and loot received just before closing the window can now highlight on the next open.

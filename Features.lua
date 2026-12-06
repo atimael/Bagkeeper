@@ -208,7 +208,11 @@ function inv.FeatureMenu(menu,view,refresh)
     Toggle(menu,"toolbarAlt","Show toolbar only while holding Alt")
     Toggle(menu,"showBankButton","Show bank shortcut")
     Toggle(menu,"showSearch","Show search box")
-    Toggle(menu,"hideKeyring","Hide keyring slots")
+    Toggle(menu,"hideKeyring","Hide keys")
+    -- the same switch as clicking the Ammo name in the bag window
+    local ammo=(inv.bags and inv.bags.name or "BagkeeperFrame").."/ammo"
+    menu:CreateCheckbox("Collapse ammo",function() return BagkeeperDB.collapsed[ammo] end,
+        function() BagkeeperDB.collapsed[ammo]=not BagkeeperDB.collapsed[ammo] or nil; refresh() end)
     Toggle(menu,"hideReagent","Hide reagent bag slots")
     local recent=menu:CreateButton("Recent items")
     Toggle(recent,"recent","Show recent items as a category")

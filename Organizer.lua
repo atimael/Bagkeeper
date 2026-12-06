@@ -43,14 +43,26 @@ function inv.FeatureSettings(input)
     return out
 end
 
+-- The hearthstone and keys always come first, ahead of recent items, custom categories and
+-- sections, so they keep their place at the top left of the window. Ammo always comes last,
+-- just above the empty slots.
+local FIRST, LAST = { "hearthstone", "key" }, { "ammo" }
+local place = {}
+for _, key in ipairs(FIRST) do place[key] = "first" end
+for _, key in ipairs(LAST) do place[key] = "last" end
+-- "first", "last", or nil for a category the player can move
+function inv.FixedPlace(key) return place[key] end
+
 function inv.OrderCategories(display, order)
     local byKey, result, used = {}, {}, {}
     for _, c in ipairs(display) do byKey[c.key] = c end
     local function Add(key)
         if not used[key] and byKey[key] then result[#result+1] = byKey[key]; used[key] = true end
     end
-    for _, key in ipairs(order) do Add(key) end
-    for _, c in ipairs(display) do Add(c.key) end
+    for _, key in ipairs(FIRST) do Add(key) end
+    for _, key in ipairs(order) do if place[key] ~= "last" then Add(key) end end
+    for _, c in ipairs(display) do if place[c.key] ~= "last" then Add(c.key) end end
+    for _, key in ipairs(LAST) do Add(key) end
     return result
 end
 
@@ -93,12 +105,12 @@ end
 function inv.CategoryRuns(view, display, groups, compare)
     local f = inv.features
     local hidden = view == inv.bank and f.hiddenBank or f.hiddenBags
-    local sections, loose = {}, {}
+    local head, sections, loose, tail = {}, {}, {}, {}
     for _, cat in ipairs(inv.OrderCategories(display, f.categoryOrder)) do
         local list = groups[cat.key]
         if list and #list > 0 and not hidden[cat.key] then
             local section = f.membership[cat.key]
-            local runs = loose
+            local runs = place[cat.key] == "first" and head or place[cat.key] == "last" and tail or loose
             if section and tContains(f.sections, section) then
                 sections[section] = sections[section] or {}
                 runs = sections[section]
@@ -122,7 +134,7 @@ function inv.CategoryRuns(view, display, groups, compare)
             end
         end
     end
-    local result = {}
+    local result = head
     for _, section in ipairs(f.sections) do
         local children = sections[section]
         if children then
@@ -136,6 +148,7 @@ function inv.CategoryRuns(view, display, groups, compare)
         end
     end
     for _, run in ipairs(loose) do result[#result+1] = run end
+    for _, run in ipairs(tail) do result[#result+1] = run end
     return result
 end
 
@@ -178,10 +191,15 @@ function inv.ArrangeMenu(menu, view, db, catalog, prompt, refresh)
     local function Toggle(menu, label, map, key)
         menu:CreateCheckbox(label, function() return map[key] end, function() map[key] = not map[key]; refresh() end)
     end
+    -- the fixed categories open and close the list and stay put; the rest move between them
+    local first, last = 0, #categories + 1
+    while categories[first+1] and place[categories[first+1].key] == "first" do first = first + 1 end
+    while categories[last-1] and place[categories[last-1].key] == "last" do last = last - 1 end
     for i, c in ipairs(categories) do
         local sub, key = menu:CreateButton(c.label), c.key
-        if i > 1 then sub:CreateButton("Move up", function() Move(key,i-1) end) end
-        if i < #categories then sub:CreateButton("Move down", function() Move(key,i+1) end) end
+        local movable = i > first and i < last
+        if movable and i > first + 1 then sub:CreateButton("Move up", function() Move(key,i-1) end) end
+        if movable and i < last - 1 then sub:CreateButton("Move down", function() Move(key,i+1) end) end
         local section = sub:CreateButton("Section")
         section:CreateButton("Outside sections", function() f.membership[key] = nil; refresh() end)
         for _, name in ipairs(f.sections) do

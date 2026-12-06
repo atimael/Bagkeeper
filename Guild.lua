@@ -393,7 +393,15 @@ function inv.InitializeGuild()
                 if GuildBankFrame then
                     if not GuildBankFrame.bagkeeperButton then
                         local button=inv.Button(GuildBankFrame,"Bagkeeper",90,inv.OpenGuild)
-                        button:SetPoint("TOPRIGHT",-45,-30)
+                        -- Sit left of Blizzard's search box instead of on top of it.
+                        local search=_G.GuildItemSearchBox
+                        if not search then
+                            for _,child in ipairs({GuildBankFrame:GetChildren()}) do
+                                if child:GetObjectType()=="EditBox" then search=child break end
+                            end
+                        end
+                        if search then button:SetPoint("RIGHT",search,"LEFT",-12,0)
+                        else button:SetPoint("TOPRIGHT",-45,-30) end
                         GuildBankFrame.bagkeeperButton=button
                     end
                 else inv.OpenGuild() end

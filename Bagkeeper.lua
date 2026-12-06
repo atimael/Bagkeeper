@@ -193,18 +193,21 @@ local CLASS = {
     Quiver = IC.Quiver or 11, Questitem = IC.Questitem or 12, Key = IC.Key or 13,
 }
 
--- shown in this order; an empty category is left out; empty slots come last
+-- shown in this order; an empty category is left out; empty slots come last. The hearthstone and
+-- the keys always lead and ammo always closes (Organizer.lua keeps them there), so they stay at the
+-- top left of the window and just above the empty slots.
 local CATEGORIES = {
+    { key = "hearthstone", label = "Hearthstone" },
+    { key = "key",        label = "Keys" },
     { key = "quest",      label = "Quest" },
     { key = "equipment",  label = "Equipment" },
     { key = "consumable", label = "Consumables" },
     { key = "trade",      label = "Trade Goods" },
     { key = "recipe",     label = "Recipes" },
     { key = "container",  label = "Bags" },
-    { key = "ammo",       label = "Ammo" },
-    { key = "key",        label = "Keys" },
     { key = "misc",       label = "Miscellaneous" },
     { key = "junk",       label = "Junk" },
+    { key = "ammo",       label = "Ammo" },
 }
 local CATEGORY_LABEL = { empty = "Empty" }
 for _, c in ipairs(CATEGORIES) do CATEGORY_LABEL[c.key] = c.label end
@@ -255,12 +258,19 @@ if KEYRING then OWN_BAGS[KEYRING] = true end
 local GetItemInfoInstant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
 local GetDetailedItemLevelInfo = C_Item and C_Item.GetDetailedItemLevelInfo or GetDetailedItemLevelInfo
 
+-- the item level the game shows for this copy; 0 while the item's data is still loading
+local function ItemLevelOf(info)
+    if not (GetDetailedItemLevelInfo and info.hyperlink) then return 0 end
+    local ok, level = pcall(GetDetailedItemLevelInfo, info.hyperlink)
+    return ok and type(level) == "number" and level or 0
+end
+
 -- an item in the grid: where it is, what it is, and the fields it sorts by
 local function MakeEntry(bag, slot, info, cat)
     local _, itemType, subType, equipLoc, _, classID, subclassID = GetItemInfoInstant(info.itemID)
     local name = info.hyperlink and info.hyperlink:match("%[(.-)%]") or ""
     return {
-        bag = bag, slot = slot, info = info, cat = cat,
+        bag = bag, slot = slot, info = info, cat = cat, ilvl = ItemLevelOf(info),
         classID = classID or 99, subclassID = subclassID or 0, equipLoc = equipLoc or "",
         name = name, lname = (strlower or string.lower)(name), label = CATEGORY_LABEL[cat],
         itemType = (strlower or string.lower)(itemType or ""), subType = (strlower or string.lower)(subType or ""),
@@ -297,8 +307,20 @@ end
 local function On(key) return not db.catOff[key] end
 local function Shown(cat) return (cat ~= "empty" and CATEGORY_LABEL[cat] and On(cat)) and cat or "misc" end
 
+-- The Hearthstone category: the hearthstone and Forever's sleeping bag, whose rest pairs with the
+-- inn. The bag is known by its name (lower case), as its item ID was not at hand.
+local HEARTHSTONE_IDS = { [6948] = true }
+local HEARTHSTONE_NAMES = { ["cozy sleeping bag"] = true }
+local function IsHearthItem(info)
+    if HEARTHSTONE_IDS[info.itemID] then return true end
+    local link = info.hyperlink or info.itemLink
+    local name = link and link:match("%[(.-)%]")
+    return name ~= nil and HEARTHSTONE_NAMES[(strlower or string.lower)(name)] == true
+end
+
 local function CategoryOf(bag, info, quest)
     local _, _, _, equipLoc, _, classID = GetItemInfoInstant(info.itemID)
+    if IsHearthItem(info) then return "hearthstone" end
     if bag == KEYRING or classID == CLASS.Key then return "key" end
     if classID == CLASS.Questitem or (quest and (quest.isQuestItem or quest.questID)) then return "quest" end
     if info.quality == 0 then return "junk" end
@@ -314,11 +336,13 @@ local function CategoryOf(bag, info, quest)
     return "misc"
 end
 
--- a fixed order, so items keep their places between updates: best quality first, then kind, name,
--- bigger stacks, and the slot as the last word
+-- a fixed order, so items keep their places between updates: best quality first, then highest
+-- item level, then kind, name, bigger stacks, and the slot as the last word
 local function SortItems(a, b)
     local qa, qb = a.info.quality or 1, b.info.quality or 1
     if qa ~= qb then return qa > qb end
+    local la, lb = a.ilvl or 0, b.ilvl or 0
+    if la ~= lb then return la > lb end
     if a.classID ~= b.classID then return a.classID < b.classID end
     if a.subclassID ~= b.subclassID then return a.subclassID < b.subclassID end
     if a.equipLoc ~= b.equipLoc then return a.equipLoc < b.equipLoc end
@@ -354,6 +378,7 @@ local function CollectLive(bagList)
     local groups, emptyList, tiles, byKey = NewGroups(), {}, {}, {}
     local free, total, ready = 0, 0, true
     local mainFree, mainTotal = 0, 0   -- general bags only: what any item can go into
+    local ammoUsed, ammoTotal = 0, 0   -- quivers and ammo pouches
     for _, bag in ipairs(bagList) do
         local slots = SlotCount(bag)
         local reported, family
@@ -376,7 +401,12 @@ local function CollectLive(bagList)
                 if inventory.features.junkProvider ~= "quality" and inventory.IsJunk(e) then e.cat, e.category, e.label = Shown("junk"), "junk", CATEGORY_LABEL[Shown("junk")] end
                 tinsert(groups[e.cat], e)
             else
-                if info or (C_Container.GetContainerItemID and C_Container.GetContainerItemID(bag, slot)) then ready = false end
+                local id = C_Container.GetContainerItemID and C_Container.GetContainerItemID(bag, slot)
+                if info or id then
+                    ready = false
+                    -- An item the client has not seen yet has no data. Ask for it; the layout retries.
+                    if id and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+                end
             end
             if bag ~= KEYRING and not (info and info.itemID) then
                 free = free + 1
@@ -395,11 +425,16 @@ local function CollectLive(bagList)
             end
         end
         if bag ~= KEYRING and slots > 0 and reported ~= free - before then ready = false end
+        if FamilyName(family) == "Ammo" then
+            ammoTotal = ammoTotal + slots
+            ammoUsed = ammoUsed + slots - (free - before)
+        end
     end
     -- the general bags' free space first, then special bags, the crafting bag last
     sort(tiles, function(a, b) return FamilyRank(a.key) < FamilyRank(b.key) end)
     return { groups = groups, emptyList = emptyList, tiles = tiles, free = free, total = total,
-             mainFree = mainFree, mainTotal = mainTotal, live = true, ready = ready and total > 0 }
+             mainFree = mainFree, mainTotal = mainTotal, live = true, ready = ready and total > 0,
+             ammoSlots = ammoTotal > 0 and { used = ammoUsed, total = ammoTotal } or nil }
 end
 
 --------------------------------------------------
@@ -1123,7 +1158,11 @@ end
 -- The baseline counts copies still owned from the last acknowledged display.
 -- Spending a stack lowers that count so reacquiring copies can light them again.
 function View:Track(data)
-    if not data.ready then return end
+    if not data.ready then
+        if data.live then self:Retry() end
+        return
+    end
+    self.retries = 0
     local key = CharacterKey()
     if not key then return end
     local totals = TotalsOf(data.groups)
@@ -1258,8 +1297,10 @@ function View:Layout(warm)
     local runs = {}
     local display = {}
     -- Filter only the visible grid. Bank snapshots and ownership totals need all slots.
+    -- "Hide keys" hides every key in the bag window, in the keyring or in a bag, wherever it is sorted
     local function IsHidden(e)
-        return (inventory.features.hideKeyring and e.bag == KEYRING) or
+        return (inventory.features.hideKeyring and self == inventory.bags
+                and (e.bag == KEYRING or (e.category or e.cat) == "key")) or
             (inventory.features.hideReagent and e.bag == REAGENT)
     end
     if inventory.features.hideKeyring or inventory.features.hideReagent then
@@ -1290,7 +1331,9 @@ function View:Layout(warm)
             for _, c in ipairs(display) do grouped[c.key], labels[c.key] = {}, c.label end
             for _, c in ipairs(CATEGORIES) do
                 for _, e in ipairs(data.groups[c.key]) do
-                    local target = db.manualCategories[e.info.itemID] or inventory.Classify(e, inventory.rules)
+                    -- rules leave the hearthstone, keys and ammo in their fixed places; a drag still moves them
+                    local target = db.manualCategories[e.info.itemID]
+                        or (not inventory.FixedPlace(e.cat) and inventory.Classify(e, inventory.rules))
                     if not grouped[target] then target = e.cat end
                     if CATEGORY_LABEL[target] then target = Shown(target) end
                     e.label = labels[target]
@@ -1304,7 +1347,8 @@ function View:Layout(warm)
         if inventory.features.recent then
             local recent = {}
             for _, cat in ipairs(display) do
-                local list = data.groups[cat.key]
+                -- a new hearthstone, key or ammo stays in its fixed place
+                local list = inventory.FixedPlace(cat.key) and {} or data.groups[cat.key]
                 for i = #list, 1, -1 do
                     if list[i].recent then recent[#recent + 1] = table.remove(list, i) end
                 end
@@ -1314,19 +1358,43 @@ function View:Layout(warm)
         end
         runs = inventory.CategoryRuns(self, display, data.groups, SortItems)
     end
+    -- Ammo: how full the quiver is, beside the name ("14/14"). Folded, it shows one tile per kind
+    -- of ammo with the total count, and the quiver's free slots leave the empty rows.
+    local ammoFolded = false
+    for _, run in ipairs(runs) do
+        if run.key == "ammo" then
+            local q = data.ammoSlots
+            if q then
+                local c = q.used >= q.total and "66dd66" or q.used * 4 <= q.total and "ff8844" or "ffffff"
+                run.countText = "|cff" .. c .. q.used .. "/" .. q.total .. "|r"
+                run.tip = ("Quiver or ammo pouch: %d of %d slots filled."):format(q.used, q.total)
+            end
+            if db.collapsed[self.name .. "/ammo"] then
+                run.list, run.compact, ammoFolded = inventory.GroupStacks(run.list), true, true
+            end
+        end
+    end
     if db.emptyEach and #data.emptyList > 0 then
         -- one run per bag type, since a special bag's free slots take only its own kind of item
         local byFamily, order = {}, {}
         for _, e in ipairs(data.emptyList) do
             local k = e.family or 0
-            if not byFamily[k] then
-                byFamily[k] = {}
+            if ammoFolded and FamilyName(k) == "Ammo" then
+                -- counted in the folded ammo's name
+            elseif not byFamily[k] then
+                byFamily[k] = { e }
                 order[#order + 1] = k
+            else
+                tinsert(byFamily[k], e)
             end
-            tinsert(byFamily[k], e)
         end
         sort(order, function(a, b) return FamilyRank(a) < FamilyRank(b) end)
-        local emptyStart = inventory.features.emptyFirst and 1 or #runs + 1
+        local emptyStart = #runs + 1
+        if inventory.features.emptyFirst then
+            -- first, but after the hearthstone and keys
+            emptyStart = 1
+            while runs[emptyStart] and inventory.FixedPlace(runs[emptyStart].key) == "first" do emptyStart = emptyStart + 1 end
+        end
         for _, k in ipairs(order) do
             local name = FamilyName(k)
             local label = name and ("Empty \194\183 " .. name) or "Empty"
@@ -1338,8 +1406,8 @@ function View:Layout(warm)
 
     -- where everything goes: items flow left to right; a category starts after a gap (or on its own
     -- row), and wraps to the next row when the row is full. A segment is one category's stretch of
-    -- one row: it gets the tag and the shading. A segment is at least as wide as its name, so the
-    -- name always sits inside its box. "Space between categories" is the gap beside a category
+    -- one row: it gets the tag and the shading. The items set a segment's width; a name too long
+    -- for it is cut short (TagText). "Space between categories" is the gap beside a category
     -- and, when a category starts a new row, the gap above it.
     local m = M()
     local S, G, L, step = m.S, m.G, m.L, m.step
@@ -1347,9 +1415,43 @@ function View:Layout(warm)
     local inset = db.groupStyle == "cards" and 3 or 1
     local measure = self.measure
     measure:SetFont(TAG_FONT, db.labelSize, "")
-    local function NameWidth(text)
+    local function TextWidth(text)
         measure:SetText(text)
-        return min(width, ceil(measure:GetStringWidth()) + inset * 2 + 2)
+        return measure:GetStringWidth()
+    end
+    local function NameWidth(text)
+        return min(width, ceil(TextWidth(text)) + inset * 2 + 2)
+    end
+    -- text cut to maxW with "...", keeping at least minChars whole characters (names can be
+    -- UTF-8), or "" when even that does not fit
+    local function Fit(text, maxW, minChars)
+        if TextWidth(text) <= maxW then return text end
+        local chars = {}
+        for ch in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
+        local lo, hi = 0, #chars
+        while lo < hi do
+            local mid = floor((lo + hi + 1) / 2)
+            if TextWidth(table.concat(chars, "", 1, mid) .. "...") <= maxW then lo = mid else hi = mid - 1 end
+        end
+        if lo < (minChars or 1) then return "" end
+        return (table.concat(chars, "", 1, lo):gsub("%s+$", "")) .. "..."
+    end
+    -- the tag for a box maxW wide. Where a category begins: its name and count, the name cut short
+    -- when needed; with no room for both, the ammo fill alone ("+ 14/14") or the name alone.
+    local function TagText(run, first, maxW)
+        local function Color(s)
+            if s ~= "" and run.color and run.color:match("^%x%x%x%x%x%x$") then return "|cff" .. run.color .. s .. "|r" end
+            return s
+        end
+        if not first then return Color(Fit(run.label, maxW)) end
+        local name, count = run.prefix .. run.label, " " .. run.countStr
+        local cut = Fit(name, maxW - TextWidth(count), 3)
+        if cut ~= "" then return Color(cut) .. count end
+        if run.countText then
+            local short = run.prefix .. run.countStr
+            return TextWidth(short) <= maxW and short or run.countStr
+        end
+        return Color(Fit(name, maxW))
     end
     -- rowTop: each row's top; rowLab: its tag strip, L, or 0 on a row that only continues the box
     -- above it
@@ -1364,17 +1466,26 @@ function View:Layout(warm)
     end
     local afterBox = false   -- the last category was a box of several rows
     for ri, run in ipairs(runs) do
-        local folded = run.key and db.collapsed[self.name .. "/" .. run.key]
+        local collapsed = run.key and db.collapsed[self.name .. "/" .. run.key]
+        -- a folded category shows only its name; folded ammo keeps its compact tiles
+        local folded = collapsed and not run.compact
         local label = run.label
         if run.color and run.color:match("^%x%x%x%x%x%x$") then label = "|cff" .. run.color .. label .. "|r" end
-        run.full = (folded and "+ " or "") .. label .. " |cff8f8275" .. (run.count or #run.list) .. "|r"
+        run.prefix = collapsed and "+ " or ""
+        run.countStr = run.countText or ("|cff8f8275" .. (run.count or #run.list) .. "|r")
+        run.full = run.prefix .. label .. " " .. run.countStr
         local nameW = NameWidth(run.full)
+        -- a folded category or a section heading has no items to size it: its name does
+        local named = run.heading or folded
         if x > 0 then
-            -- the next category goes beside this one only if its name fits there too; empty slots
-            -- always start at the left edge, with one block per bag family;
+            -- the next category goes beside this one only if its first stretch fits there: all its
+            -- items, or as many as it takes to show its name; empty slots always start at the
+            -- left edge, with one block per bag family;
             -- nothing goes beside a box of several rows, it would sit inside the box
+            local need = named and max(S, nameW)
+                or min(#run.list, max(1, ceil((nameW + G) / step))) * step - G
             if db.newRow or run.newRow or runs[ri-1].heading or afterBox or run.quiet or runs[ri-1].quiet
-                or x + m.CG + max(S, nameW) > width + 0.5 then NextRow(true)
+                or x + m.CG + need > width + 0.5 then NextRow(true)
             else x = x + m.CG end
         end
         local seg
@@ -1404,8 +1515,8 @@ function View:Layout(warm)
             x = x + step
         end
         afterBox = seg ~= nil and seg.lastRow > seg.row
-        -- widen a short stretch to its name; the next category starts after it
-        if seg and seg.x2 - seg.x1 < seg.nameW then
+        -- a folded category or heading is as wide as its name; the next category starts after it
+        if named and seg and seg.x2 - seg.x1 < seg.nameW then
             seg.x2 = min(width, seg.x1 + seg.nameW)
             x = max(x, seg.x2 + G)
         end
@@ -1438,12 +1549,11 @@ function View:Layout(warm)
         t:ClearAllPoints()
         t:SetPoint("TOPLEFT", self.grid, "TOPLEFT", seg.x1 + inset, -y)
         t:SetWidth(max(8, w - inset))
+        t:SetText(TagText(seg.run, seg.first, w - inset * 2 - 2))
         if seg.first then
-            t:SetText(seg.run.full)
             local c = quiet and P.warmGrey or accent
             t:SetTextColor(c[1], c[2], c[3])
         else
-            t:SetText(seg.run.label)
             t:SetTextColor(P.warmGrey[1], P.warmGrey[2], P.warmGrey[3])
         end
         t:Show()
@@ -1466,13 +1576,14 @@ function View:Layout(warm)
                     inventory.bank:RequestLayout()
                 end)
                 header:SetScript("OnEnter", function(b)
-                    ShowTip(b, b.key == "all" and "Click to collapse or expand." or
-                        "Click to collapse or expand. Drop an item here to assign its category.")
+                    -- the whole name first: the tag may be cut short
+                    ShowTip(b, b.full .. "\n" .. (b.tip and b.tip .. " " or "") .. (b.key == "all" and "Click to collapse or expand." or
+                        "Click to collapse or expand. Drop an item here to assign its category."))
                 end)
                 header:SetScript("OnLeave", function() GameTooltip:Hide() end)
                 t.button = header
             end
-            t.button.key = seg.run.key
+            t.button.key, t.button.tip, t.button.full = seg.run.key, seg.run.tip, seg.run.full
             t.button:Show()
         end
 
@@ -1573,6 +1684,21 @@ function View:Layout(warm)
     inventory.AttachNavigation(self)
     inventory.PlaceRegions(self)
     if data.ready and self.frame:IsVisible() then self.presentedTotals = self.lastTotals end
+end
+
+-- A slot can report its item a moment before the item's data, and no other event has to follow.
+-- Look again shortly. An open window must not keep its previous items and highlights until the
+-- next event, and a closed one must not miss a stack that was used up and then refilled.
+function View:Retry()
+    if self.retryQueued or (self.retries or 0) >= 25 then return end
+    self.retries = (self.retries or 0) + 1
+    self.retryQueued = true
+    C_Timer.After(0.2, function()
+        self.retryQueued = false
+        if self.frame:IsShown() then self:Layout()
+        elseif not self.baseline then self:Layout(true)
+        else self:Track(self:Collect()) end
+    end)
 end
 
 function View:RequestLayout()
@@ -2626,13 +2752,13 @@ local function BuildSettings()
     local i = 0
     for _, c in ipairs(CATEGORIES) do
         if c.key ~= "misc" then
-            local col, row = i % 3, floor(i / 3)
+            local col, row = i % 4, floor(i / 4)
             Add(Checkbox(body, c.label, nil,
                 function() return not db.catOff[c.key] end,
                 function(v)
                     db.catOff[c.key] = (not v) or nil
                     Relayout()
-                end)):SetPoint("TOPLEFT", 20 + col * 160, -516 - row * 24)
+                end)):SetPoint("TOPLEFT", 20 + col * 118, -516 - row * 24)
             i = i + 1
         end
     end

@@ -1,9 +1,10 @@
 local _, inv = ...
 local basic = {default_questitem="quest", default_consumable="consumable",default_tradegoods="trade",
     default_recipe="recipe",default_container="container",default_projectile="ammo",default_key="key",
-    default_miscellaneous="misc",default_other="misc",default_junk="junk",default_auto_recents="recent"}
+    default_miscellaneous="misc",default_other="misc",default_junk="junk",default_auto_recents="recent",
+    default_hearthstone="hearthstone"}
 local presets = {
-    default_hearthstone={"Hearthstones","hearthstone"},default_weapon={"Weapons","weapon"},
+    default_weapon={"Weapons","weapon"},
     default_armor={"Armor","armor"},default_reagent={"Crafting reagents","reagent"},
     default_spell_reagent={"Spell reagents","#spell reagent"},default_keyring={"Keyring","keyring"},
     default_quiver={"Quivers","type:quiver"},default_auto_equipment_sets={"Equipment sets","set"},
