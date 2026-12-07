@@ -258,11 +258,17 @@ if KEYRING then OWN_BAGS[KEYRING] = true end
 local GetItemInfoInstant = C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
 local GetDetailedItemLevelInfo = C_Item and C_Item.GetDetailedItemLevelInfo or GetDetailedItemLevelInfo
 
--- the item level the game shows for this copy; 0 while the item's data is still loading
+-- the item level the game shows for this copy; 0 while the item's data is still loading. Each
+-- copy's level is asked for once: the question can make the client load the item's data again.
+local levels = {}
 local function ItemLevelOf(info)
-    if not (GetDetailedItemLevelInfo and info.hyperlink) then return 0 end
-    local ok, level = pcall(GetDetailedItemLevelInfo, info.hyperlink)
-    return ok and type(level) == "number" and level or 0
+    local link = info.hyperlink
+    if not (GetDetailedItemLevelInfo and link) then return 0 end
+    if levels[link] then return levels[link] end
+    local ok, level = pcall(GetDetailedItemLevelInfo, link)
+    level = ok and type(level) == "number" and level or 0
+    if level > 0 then levels[link] = level end
+    return level
 end
 
 -- an item in the grid: where it is, what it is, and the fields it sorts by
@@ -374,9 +380,10 @@ end
 -- Every bag's items and free space, live from the game. Returns
 --   groups: category -> entries; emptyList: one entry per empty slot;
 --   tiles: one per bag type (the first empty slot and how many); free; total;
+local asked = {}   -- itemID -> when its data may be asked for again
 local function CollectLive(bagList)
     local groups, emptyList, tiles, byKey = NewGroups(), {}, {}, {}
-    local free, total, ready = 0, 0, true
+    local free, total, ready, missing = 0, 0, true, nil
     local mainFree, mainTotal = 0, 0   -- general bags only: what any item can go into
     local ammoUsed, ammoTotal = 0, 0   -- quivers and ammo pouches
     for _, bag in ipairs(bagList) do
@@ -404,8 +411,16 @@ local function CollectLive(bagList)
                 local id = C_Container.GetContainerItemID and C_Container.GetContainerItemID(bag, slot)
                 if info or id then
                     ready = false
-                    -- An item the client has not seen yet has no data. Ask for it; the layout retries.
-                    if id and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+                    -- An item the client has not seen yet has no data. Ask for it, once every few
+                    -- seconds; its answer or the retry draws the window again.
+                    if id then
+                        missing = missing or {}
+                        missing[id] = true
+                        if C_Item.RequestLoadItemDataByID and (asked[id] or 0) <= GetTime() then
+                            asked[id] = GetTime() + 2
+                            C_Item.RequestLoadItemDataByID(id)
+                        end
+                    end
                 end
             end
             if bag ~= KEYRING and not (info and info.itemID) then
@@ -434,7 +449,7 @@ local function CollectLive(bagList)
     sort(tiles, function(a, b) return FamilyRank(a.key) < FamilyRank(b.key) end)
     return { groups = groups, emptyList = emptyList, tiles = tiles, free = free, total = total,
              mainFree = mainFree, mainTotal = mainTotal, live = true, ready = ready and total > 0,
-             ammoSlots = ammoTotal > 0 and { used = ammoUsed, total = ammoTotal } or nil }
+             missing = missing, ammoSlots = ammoTotal > 0 and { used = ammoUsed, total = ammoTotal } or nil }
 end
 
 --------------------------------------------------
@@ -630,8 +645,8 @@ local function ItemLevelText(b, entry)
         fs:Hide()
         return
     end
-    local ok, level = pcall(GetDetailedItemLevelInfo, entry.info.hyperlink)
-    if not ok or type(level) ~= "number" or level <= 1 then fs:Hide() return end
+    local level = ItemLevelOf(entry.info)
+    if level <= 1 then fs:Hide() return end
     local r, g, bl = C_Item.GetItemQualityColor(entry.info.quality or 1)
     fs:SetText(level)
     if inventory.features.qualityText then fs:SetTextColor(r, g, bl) else fs:SetTextColor(1,1,1) end
@@ -1159,6 +1174,7 @@ end
 -- Spending a stack lowers that count so reacquiring copies can light them again.
 function View:Track(data)
     local key = CharacterKey()
+    self.missing = data.live and data.missing or nil
     if not data.ready then
         if data.live then self:Retry() end
         -- Not every slot reads yet. Light what does read against the last acknowledged counts, but
@@ -1275,10 +1291,11 @@ function View:Layout(warm)
     self:Track(data)
     -- An open window waits for a slot that does not read yet rather than flicker, as the retry
     -- follows shortly. A window being opened draws what is there now: the last drawing may be
-    -- old, and its contents would stand in for the new loot.
+    -- old, and its contents would stand in for the new loot. So does one that has waited a second:
+    -- its buttons would go on showing items that have moved, and clicks on them would do nothing.
     local opening = self.opening
     self.opening = nil
-    if data.live and not data.ready and self.laidOutLive and not opening then
+    if data.live and not data.ready and self.laidOutLive and not opening and (self.retries or 0) < 5 then
         self.dirty = true
         return
     end
@@ -1292,9 +1309,12 @@ function View:Layout(warm)
     self.laidOutLive = data.live
     self.hasLayout = true
 
-    for b in pairs(self.shown) do b:Hide() end
+    -- A button placed again stays shown: hiding a button, even for a moment, drops the click or
+    -- drag the player has started on it. Buttons not placed again are hidden at the end.
+    local previous = {}
+    for b in pairs(self.shown) do previous[b] = true end
+    for _, b in ipairs(self.shownTiles) do previous[b] = true end
     wipe(self.shown)
-    for _, b in ipairs(self.shownTiles) do b:Hide() end
     wipe(self.shownTiles)
     -- pairs, not ipairs: separators and rules exist only for some segments, so these lists have holes
     for _, t in pairs(self.tags) do
@@ -1686,6 +1706,9 @@ function View:Layout(warm)
             end
         end
     end
+    for b in pairs(self.shown) do previous[b] = nil end
+    for _, b in ipairs(self.shownTiles) do previous[b] = nil end
+    for b in pairs(previous) do b:Hide() end
     -- Leave the right side of the last footer row free for the balance or bank controls.
     local textSlots = min(cols, ceil(130 / step))
     local footRows = max(1, ceil((fi + textSlots) / cols))
@@ -1701,20 +1724,36 @@ function View:Layout(warm)
 end
 
 -- A slot can report its item a moment before the item's data, and no other event has to follow.
--- Look again shortly. An open window keeps looking for as long as it is open (every 0.2 s, then
--- every second), so the loot and its highlight show as soon as the data comes. A closed one looks
--- for 5 s, so it does not miss a stack that was used up and then refilled; opening starts over.
+-- Look again shortly. An open window keeps looking for as long as it is open (every 0.2 s for a
+-- second, then every second), so the loot and its highlight show as soon as the data comes. A
+-- closed one looks for 5 s, so it does not miss a stack that was used up and then refilled;
+-- opening starts over.
 function View:Retry()
     local open = self.frame:IsShown()
     if self.retryQueued or (not open and (self.retries or 0) >= 25) then return end
     self.retries = (self.retries or 0) + 1
     self.retryQueued = true
-    C_Timer.After(self.retries > 25 and 1 or 0.2, function()
+    C_Timer.After((self.retries > 25 or (open and self.retries > 5)) and 1 or 0.2, function()
         self.retryQueued = false
         if self.frame:IsShown() then self:Layout()
         elseif not self.baseline then self:Layout(true)
         else self:Track(self:Collect()) end
     end)
+end
+
+-- An item's data arrived (GET_ITEM_INFO_RECEIVED or ITEM_DATA_LOAD_RESULT). Anything can ask for
+-- item data, this window's own drawing included (item levels, markers, tooltips, other addons), and
+-- each answer fires these events again. Drawing for every one of them would redraw the window
+-- nonstop and swallow the player's clicks and drags. Draw only for an item a slot is waiting on,
+-- or the first data of an item the window shows, which can fill in its level and markers.
+function View:ItemDataArrived(id, ok)
+    if not id then return end
+    if self.missing and self.missing[id] then self:RequestLayout() return end
+    if ok == false or self.dataSeen[id] then return end
+    self.dataSeen[id] = true
+    for _, e in pairs(self.shown) do
+        if e.info and e.info.itemID == id then self:RequestLayout() return end
+    end
 end
 
 function View:RequestLayout()
@@ -1810,7 +1849,7 @@ end
 local function CreateView(name, titleText, cfg)
     local self = setmetatable({
         name = name, cfg = cfg, shown = {}, shownTiles = {}, tags = {}, seps = {}, cards = {}, rules = {},
-        holders = {}, buttons = {}, footHolders = {}, tiles = {}, dirty = true,
+        holders = {}, buttons = {}, footHolders = {}, tiles = {}, dirty = true, dataSeen = {},
     }, View)
 
     local f = CreateFrame("Frame", name, UIParent, "BackdropTemplate")
@@ -3043,6 +3082,8 @@ local function OnEvent(_, event, ...)
         if bankOpen then bank:RefreshCost() end
     elseif event == "UNIT_QUEST_LOG_CHANGED" then
         if ... == "player" then Relayout() end
+    elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
+        BothViews("ItemDataArrived", ...)
     else
         Relayout()
     end

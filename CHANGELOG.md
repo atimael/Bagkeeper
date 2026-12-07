@@ -1,5 +1,9 @@
 # Bagkeeper
 
+## 0.2.5
+
+- Fixed: clicks and drags on items in the bag window often did nothing, so items could not be attached to mail or moved within the bags. Since 0.2.4, item data the game loaded made the window redraw itself several times a second, and each redraw cancelled the click in progress. The window now redraws only when an item it shows needs the new data, and a redraw no longer interrupts a click or drag.
+
 ## 0.2.4
 
 - New loot now glows the first time you open your bags. Previously, a slow item load or free-slot count could leave an older layout visible, so the glow first appeared on the next open. Opening the window now shows the current contents immediately. Items that are still loading appear with their glow once their data arrives.
