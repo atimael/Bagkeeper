@@ -265,7 +265,9 @@ function inv.Toolbar(view)
         local b=view.bkShortcuts[label]
         if inv.features.toolbar[label] and visible then
             if not b then
-                b=inv.Button(view.frame,label,64,function(anchor)
+                b=inv.SmallButton(view.frame,label,64)
+                b:SetHeight(23)
+                b:SetScript("OnClick",function(anchor)
                     if label=="Guild" then inv.OpenGuild()
                     elseif label=="Wallet" then inv.OpenWallet(anchor)
                     elseif label=="Account" then inv.Browse(nil,inv.Trim(view.search:GetText()))
@@ -280,7 +282,7 @@ function inv.Toolbar(view)
                 view.bkShortcuts[label]=b
             end
             b:ClearAllPoints()
-            if previous then b:SetPoint("LEFT",previous,"RIGHT",2,0) else b:SetPoint("BOTTOMLEFT",view.frame,"TOPLEFT",6,1) end
+            if previous then b:SetPoint("LEFT",previous,"RIGHT",2,0) else b:SetPoint("BOTTOMLEFT",view.frame,"TOPLEFT",6,1+(view.toolbarLift or 0)) end
             b:Show(); previous=b
         elseif b then b:Hide() end
     end

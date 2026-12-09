@@ -52,7 +52,7 @@ function inv.SettingsTabs(window,shell,general,button,paint)
         nav[name]=b
     end
     for i=1,rowsPerPage do
-        local row=button(panel,"",460)
+        local row=button(panel,"",460,"row")
         row:SetHeight(27)
         row:SetPoint("TOPLEFT",0,-38-(i-1)*30)
         row.text:ClearAllPoints()

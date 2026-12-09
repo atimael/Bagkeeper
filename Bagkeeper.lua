@@ -29,6 +29,9 @@ local P = {
     ground   = { 0.05, 0.04, 0.03 },   -- backgrounds
     gold     = { 1, 0.82, 0 },         -- Blizzard's own title yellow
     grey     = { 0.55, 0.55, 0.55 },
+    white    = { 1, 1, 1 },
+    goldHighlight = { 1, 0.84, 0.50 },
+    edgeHover = { 0.98, 0.74, 0.36 },
 }
 
 local FLARE = "Interface\\AddOns\\FlareUI\\Media\\"
@@ -68,13 +71,14 @@ local THEMES = {
 }
 local THEME = {
     flareui  = { bg = "rock", border = THICK_BORDER, borderColor = P.bronze3, slot = "rim",
-                 accent = P.bronze4, sep = P.bronze3, topH = 38 },
+                 accent = P.bronze4, sep = P.bronze3, topH = 38,
+                 card = hasFlare and "thinbox" or "flat", button = hasFlare and "thinplate" or "filled" },
     forever  = { bg = "natural", heavy = true, slot = "rim",
-                 accent = P.bronze4, sep = P.bronze3, topH = 38 },
+                 accent = P.bronze4, sep = P.bronze3, topH = 38, card = "plate", button = "red", toolbarLift = 16 },
     modern   = { bg = "flat", border = THIN_BORDER, borderColor = P.bronze3, slot = "flat",
-                 accent = P.bronze4, sep = P.bronze2, topH = 38 },
+                 accent = P.bronze4, sep = P.bronze2, topH = 38, card = "flat", button = "filled" },
     blizzard = { bg = "blizzard", blizzard = true, slot = "blizzard",
-                 accent = P.gold, sep = P.grey, topH = 54, rowY = -38 },
+                 accent = P.gold, sep = P.grey, topH = 54, rowY = -38, card = "inset", button = "panel" },
 }
 local heavyOK, blizzOK = false, false
 local db
@@ -891,21 +895,169 @@ end
 
 -- a small dark button with a thin edge; selected ones light up
 local smallButtons = {}
-local function PaintSmall(b, hover)
+
+local function Gradient(tex, orientation, from, to)
+    tex:SetGradient(orientation, CreateColor(from[1], from[2], from[3], from[4] or 1),
+                                 CreateColor(to[1], to[2], to[3], to[4] or 1))
+end
+
+local function Fill(b, inset)
+    local fill = b:CreateTexture(nil, "BACKGROUND")
+    fill:SetPoint("TOPLEFT", inset, -inset)
+    fill:SetPoint("BOTTOMRIGHT", -inset, inset)
+    fill:SetColorTexture(1, 1, 1)
+    return fill
+end
+
+local function ThreePieces(b)
+    local parts = { left = b:CreateTexture(nil, "BACKGROUND"), mid = b:CreateTexture(nil, "BACKGROUND"),
+                    right = b:CreateTexture(nil, "BACKGROUND"), glow = b:CreateTexture(nil, "ARTWORK") }
+    parts.mid:SetPoint("TOPLEFT", parts.left, "TOPRIGHT")
+    parts.mid:SetPoint("BOTTOMRIGHT", parts.right, "BOTTOMLEFT")
+    parts.glow:SetBlendMode("ADD")
+    return parts
+end
+
+local FACE = {
+    flat = { backdrop = { bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 } },
+    filled = {
+        backdrop = { edgeFile = WHITE, edgeSize = 1 },
+        normal   = { top = { 0.23, 0.18, 0.10 }, bottom = { 0.14, 0.11, 0.06 }, edge = P.bronze2, text = P.bronze5 },
+        hover    = { top = { 0.30, 0.23, 0.13 }, bottom = { 0.18, 0.13, 0.08 }, edge = P.bronze2, text = P.white },
+        pressed  = { top = { 0.11, 0.09, 0.05 }, bottom = { 0.17, 0.13, 0.07 }, edge = P.bronze2, text = P.white },
+        selected = { top = { 0.65, 0.49, 0.27 }, bottom = { 0.42, 0.31, 0.16 }, edge = P.bronze5, text = P.white },
+        disabled = { top = { 0.14, 0.11, 0.06 }, bottom = { 0.09, 0.07, 0.04 }, edge = P.bronze1, text = P.warmGrey },
+    },
+    thinplate = {
+        backdrop = { edgeFile = THIN_BORDER.file, edgeSize = THIN_BORDER.edge },
+        normal   = { "VERTICAL", { 0.11, 0.08, 0.05 }, { 0.24, 0.18, 0.11 }, edge = P.bronze3, text = P.goldHighlight },
+        hover    = { "VERTICAL", { 0.16, 0.12, 0.06 }, { 0.33, 0.25, 0.12 }, edge = P.edgeHover, text = P.white },
+        pressed  = { "VERTICAL", { 0.16, 0.12, 0.07 }, { 0.09, 0.07, 0.04 }, edge = P.edgeHover, text = P.white },
+        selected = { "HORIZONTAL", { 0.80, 0.60, 0.34, 0.8 }, { 0.32, 0.24, 0.13, 0.55 }, edge = P.goldOn, text = P.white },
+        disabled = { "VERTICAL", { 0.05, 0.04, 0.03, 0.6 }, { 0.05, 0.04, 0.03, 0.6 }, edge = P.bronze2, text = P.warmGrey },
+    },
+    red = { suffix = { pressed = "-Pressed", disabled = "-Disabled" }, glow = { hover = 0.18, selected = 0.32 } },
+    panel = { file = "Interface\\Buttons\\UI-Panel-Button-", suffix = { pressed = "Down", disabled = "Disabled" } },
+}
+
+local function TextColor(b, c)
+    b.text:SetTextColor(c[1], c[2], c[3])
+end
+
+function FACE.flat.paint(b, _, _, hover)
     local t = Theme()
     local edge = t.blizzard and P.grey or P.bronze2
     local text = t.accent
     if b.selected then edge, text = P.goldOn, P.goldOn
-    elseif hover then edge, text = (t.blizzard and P.gold or P.bronze4), (t.blizzard and { 1, 1, 1 } or P.bronze5) end
+    elseif hover then
+        edge, text = (t.blizzard and P.gold or P.bronze4), (t.blizzard and P.white or P.bronze5)
+    end
     b:SetBackdropColor(P.ground[1], P.ground[2], P.ground[3], 0.8)
     b:SetBackdropBorderColor(edge[1], edge[2], edge[3], 1)
-    b.text:SetTextColor(text[1], text[2], text[3])
+    TextColor(b, text)
 end
 
-local function SmallButton(parent, text, width)
+function FACE.filled.build(b)
+    local shine = b:CreateTexture(nil, "ARTWORK")
+    shine:SetPoint("TOPLEFT", 1, -1)
+    shine:SetPoint("TOPRIGHT", -1, -1)
+    shine:SetHeight(1)
+    shine:SetColorTexture(P.goldHighlight[1], P.goldHighlight[2], P.goldHighlight[3], 0.18)
+    return { fill = Fill(b, 1), shine = shine }
+end
+
+function FACE.filled.paint(b, state, parts)
+    local c = FACE.filled[state]
+    Gradient(parts.fill, "VERTICAL", c.bottom, c.top)
+    b:SetBackdropBorderColor(c.edge[1], c.edge[2], c.edge[3], 1)
+    TextColor(b, c.text)
+end
+
+function FACE.thinplate.build(b)
+    return { fill = Fill(b, 3) }
+end
+
+function FACE.thinplate.paint(b, state, parts)
+    local c = FACE.thinplate[state]
+    Gradient(parts.fill, c[1], c[2], c[3])
+    b:SetBackdropBorderColor(c.edge[1], c.edge[2], c.edge[3], 1)
+    TextColor(b, c.text)
+end
+
+function FACE.red.build(b)
+    local parts = ThreePieces(b)
+    parts.mid:SetHorizTile(true)
+    parts.glow:SetPoint("TOPLEFT", 3, -3)
+    parts.glow:SetPoint("BOTTOMRIGHT", -3, 3)
+    parts.glow:SetColorTexture(1, 0.25, 0.1)
+    return parts
+end
+
+function FACE.red.paint(b, state, parts)
+    local suffix = FACE.red.suffix[state] or ""
+    local height = b:GetHeight()
+    local margin, cap = height * 9 / 110, height * 114 / 110
+    parts.left:SetAtlas("128-RedButton-Left" .. suffix)
+    parts.mid:SetAtlas("_128-RedButton-Center" .. suffix)
+    parts.right:SetAtlas("128-RedButton-Right" .. suffix)
+    parts.right:SetTexCoord(1 - 114 / 292, 1, 0, 1)
+    parts.left:ClearAllPoints()
+    parts.left:SetPoint("TOPLEFT", -margin, margin)
+    parts.left:SetSize(cap, height + 2 * margin)
+    parts.right:ClearAllPoints()
+    parts.right:SetPoint("TOPRIGHT", margin, margin)
+    parts.right:SetSize(cap, height + 2 * margin)
+    parts.glow:SetAlpha(FACE.red.glow[state] or 0)
+    TextColor(b, state == "normal" and P.gold or state == "disabled" and P.grey or P.white)
+end
+
+function FACE.panel.build(b)
+    local parts = ThreePieces(b)
+    parts.left:SetPoint("TOPLEFT", 0, 1)
+    parts.left:SetPoint("BOTTOMLEFT", 0, -1)
+    parts.left:SetWidth(12)
+    parts.right:SetPoint("TOPRIGHT", 0, 1)
+    parts.right:SetPoint("BOTTOMRIGHT", 0, -1)
+    parts.right:SetWidth(12)
+    parts.glow:SetPoint("TOPLEFT", 0, 1)
+    parts.glow:SetPoint("BOTTOMRIGHT", 0, -1)
+    parts.glow:SetTexture(FACE.panel.file .. "Highlight")
+    parts.glow:SetTexCoord(0, 0.625, 0, 0.6875)
+    return parts
+end
+
+function FACE.panel.paint(b, state, parts)
+    local file = FACE.panel.file .. (FACE.panel.suffix[state] or "Up")
+    parts.left:SetTexture(file)
+    parts.left:SetTexCoord(0, 0.09375, 0, 0.6875)
+    parts.mid:SetTexture(file)
+    parts.mid:SetTexCoord(0.09375, 0.53125, 0, 0.6875)
+    parts.right:SetTexture(file)
+    parts.right:SetTexCoord(0.53125, 0.625, 0, 0.6875)
+    parts.glow:SetShown(state == "hover" or state == "selected")
+    TextColor(b, state == "normal" and P.gold or state == "disabled" and P.grey or P.white)
+end
+
+local function PaintSmall(b, hover)
+    local look = b.kind == "row" and "flat" or Theme().button
+    local face = FACE[look]
+    if b.look ~= look then
+        for name, parts in pairs(b.faces) do
+            for _, region in pairs(parts) do region:SetShown(name == look) end
+        end
+        b.faces[look] = b.faces[look] or (face.build and face.build(b) or {})
+        b:SetBackdrop(face.backdrop)
+        b.look = look
+    end
+    local state = not b:IsEnabled() and "disabled" or b.down and "pressed" or b.selected and "selected"
+        or hover and "hover" or "normal"
+    face.paint(b, state, b.faces[look], hover)
+end
+
+local function SmallButton(parent, text, width, kind)
     local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
     b:SetSize(width, 20)
-    b:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
+    b.kind, b.faces = kind, {}
     local fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     fs:SetPoint("CENTER")
     fs:SetText(text)
@@ -918,10 +1070,28 @@ local function SmallButton(parent, text, width)
         PaintSmall(self, false)
         GameTooltip:Hide()
     end)
+    b:SetScript("OnMouseDown", function(self)
+        if not self:IsEnabled() then return end
+        self.down = true
+        PaintSmall(self, true)
+    end)
+    b:SetScript("OnMouseUp", function(self)
+        self.down = nil
+        PaintSmall(self, self:IsMouseOver())
+    end)
+    local function Repaint(self)
+        self.down = nil
+        PaintSmall(self, self:IsVisible() and self:IsMouseOver())
+    end
+    b:SetScript("OnHide", Repaint)
+    b:SetScript("OnEnable", Repaint)
+    b:SetScript("OnDisable", Repaint)
+    b:HookScript("OnSizeChanged", Repaint)
     PaintSmall(b, false)
     smallButtons[#smallButtons + 1] = b
     return b
 end
+inventory.SmallButton = SmallButton
 
 local accentTexts = {}   -- titles and section names: the theme's accent colour
 local function Accent(fs)
@@ -1049,6 +1219,7 @@ function View:ApplyTheme()
         if self.search[key] then self.search[key]:SetAlpha(t.blizzard and 1 or 0) end
     end
     self.searchField:SetShown(not t.blizzard and inventory.features.showSearch)
+    self.toolbarLift = t.toolbarLift
     inventory.Toolbar(self)
     inventory.SkinChanged(f)
     PlaceDivider(self.topDivider, f, "TOP", -t.topH)
@@ -1156,6 +1327,80 @@ local function PlaceCard(c, grid, x, y, w, h, fill, fillA, edge, edgeA)
     Rect(c.left, grid, x, y, 1, h, edge, edgeA)
     Rect(c.right, grid, x + w - 1, y, 1, h, edge, edgeA)
     ShowParts(c, CARD_PARTS, true)
+end
+
+local CARD_FRAME = {
+    thinbox = { side = 6, top = 3, bottom = 6 },
+    plate = { side = 4, top = 1, bottom = 4, over = 3, centered = true, name = P.gold, count = "e6cfa3",
+              atlas = "UI-Character-Info-Title", cap = 32 / 201 },
+    -- InsetFrameTemplate draws its bottom edge 1 px below the frame
+    inset = { side = 3, top = 1, bottom = 3, drop = 1 },
+}
+
+function CARD_FRAME.thinbox.new(under)
+    local p = CreateFrame("Frame", nil, under, "BackdropTemplate")
+    p:SetFrameLevel(under:GetFrameLevel())
+    p:SetBackdrop({ bgFile = WHITE, edgeFile = THIN_BORDER.file, edgeSize = THIN_BORDER.edge,
+                    insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+    p:SetBackdropColor(0, 0, 0, 0.3)
+    p:SetBackdropBorderColor(P.bronze3[1], P.bronze3[2], P.bronze3[3], 1)
+    return p
+end
+
+function CARD_FRAME.plate.new(under)
+    local look = CARD_FRAME.plate
+    local p = CreateFrame("Frame", nil, under)
+    p:SetFrameLevel(under:GetFrameLevel())
+    p.body = p:CreateTexture(nil, "BACKGROUND")
+    p.body:SetAtlas("options_frame_child")
+    p.body:SetPoint("BOTTOMRIGHT")
+    p.left, p.mid, p.right = p:CreateTexture(nil, "BORDER"), p:CreateTexture(nil, "BORDER"), p:CreateTexture(nil, "BORDER")
+    for _, piece in ipairs({ { p.left, 0, look.cap }, { p.mid, look.cap, 1 - look.cap }, { p.right, 1 - look.cap, 1 } }) do
+        piece[1]:SetAtlas(look.atlas)
+        piece[1]:SetTexCoord(piece[2], piece[3], 0, 1)
+    end
+    p.mid:SetPoint("TOPLEFT", p.left, "TOPRIGHT")
+    p.mid:SetPoint("BOTTOMRIGHT", p.right, "BOTTOMLEFT")
+    return p
+end
+
+function CARD_FRAME.plate.fit(p, width, overSide, roomAbove, tagHeight)
+    local height = tagHeight * 1.36
+    local overTop = min((height - tagHeight) / 2, roomAbove)
+    local cap = min(height, (width + 2 * overSide) / 2 - 4)
+    p.left:ClearAllPoints()
+    p.left:SetPoint("TOPLEFT", -overSide, overTop)
+    p.left:SetSize(cap, height)
+    p.right:ClearAllPoints()
+    p.right:SetPoint("TOPRIGHT", overSide, overTop)
+    p.right:SetSize(cap, height)
+    p.body:SetPoint("TOPLEFT", 0, -floor(tagHeight / 2))
+end
+
+function CARD_FRAME.inset.new(under)
+    local p = CreateFrame("Frame", nil, under, "InsetFrameTemplate")
+    p.Bg:SetColorTexture(0, 0, 0, 0.42)
+    return p
+end
+
+function View:CardFrame(key, i)
+    local list = self.cardFrames[key]
+    if not list then
+        list = {}
+        self.cardFrames[key] = list
+    end
+    list[i] = list[i] or CARD_FRAME[key].new(self.under)
+    return list[i]
+end
+
+local function PlaceCardFrame(look, p, x, y, w, h, room, tagHeight, quiet)
+    local side, top, bottom = min(look.side, room), min(look.top, room), min(look.bottom, room)
+    p:ClearAllPoints()
+    p:SetPoint("TOPLEFT", x - side, top - y)
+    p:SetSize(w + 2 * side, h + top + bottom - (look.drop or 0))
+    p:SetAlpha(quiet and 0.5 or 1)
+    if look.fit then look.fit(p, w + 2 * side, min(look.over, room - side), room - top, tagHeight) end
+    p:Show()
 end
 
 -- Lines: a thin rule from the category's name to the end of its stretch, with a small tick down
@@ -1323,6 +1568,9 @@ function View:Layout(warm)
     end
     for _, s in pairs(self.seps) do s:Hide() end
     for _, c in pairs(self.cards) do ShowParts(c, CARD_PARTS, false) end
+    for _, list in pairs(self.cardFrames) do
+        for _, p in pairs(list) do p:Hide() end
+    end
     for _, r in pairs(self.rules) do ShowParts(r, RULE_PARTS, false) end
     if self.ReleaseAll then self:ReleaseAll() end
 
@@ -1447,6 +1695,8 @@ function View:Layout(warm)
     local S, G, L, step = m.S, m.G, m.L, m.step
     local width = ContentWidth(cols)
     local inset = db.groupStyle == "cards" and 3 or 1
+    local look = db.groupStyle == "cards" and CARD_FRAME[theme.card] or nil
+    local frameRoom = floor((m.CG + G) / 2)
     local measure = self.measure
     measure:SetFont(TAG_FONT, db.labelSize, "")
     local function TextWidth(text)
@@ -1506,7 +1756,7 @@ function View:Layout(warm)
         local label = run.label
         if run.color and run.color:match("^%x%x%x%x%x%x$") then label = "|cff" .. run.color .. label .. "|r" end
         run.prefix = collapsed and "+ " or ""
-        run.countStr = run.countText or ("|cff8f8275" .. (run.count or #run.list) .. "|r")
+        run.countStr = run.countText or ("|cff" .. (look and look.count or "8f8275") .. (run.count or #run.list) .. "|r")
         run.full = run.prefix .. label .. " " .. run.countStr
         local nameW = NameWidth(run.full)
         -- a folded category or a section heading has no items to size it: its name does
@@ -1581,11 +1831,13 @@ function View:Layout(warm)
         t:SetFont(TAG_FONT, db.labelSize, "")
         t:SetHeight(L)
         t:ClearAllPoints()
-        t:SetPoint("TOPLEFT", self.grid, "TOPLEFT", seg.x1 + inset, -y)
-        t:SetWidth(max(8, w - inset))
+        local centered = look and look.centered
+        t:SetJustifyH(centered and "CENTER" or "LEFT")
+        t:SetPoint("TOPLEFT", self.grid, "TOPLEFT", seg.x1 + (centered and 0 or inset), -y)
+        t:SetWidth(max(8, centered and w or w - inset))
         t:SetText(TagText(seg.run, seg.first, w - inset * 2 - 2))
         if seg.first then
-            local c = quiet and P.warmGrey or accent
+            local c = quiet and P.warmGrey or look and look.name or accent
             t:SetTextColor(c[1], c[2], c[3])
         else
             t:SetTextColor(P.warmGrey[1], P.warmGrey[2], P.warmGrey[3])
@@ -1621,7 +1873,9 @@ function View:Layout(warm)
             t.button:Show()
         end
 
-        if style == "cards" then
+        if look then
+            PlaceCardFrame(look, self:CardFrame(theme.card, si), seg.x1, y, w, h, frameRoom, L, quiet)
+        elseif style == "cards" then
             PlaceCard(self:Card(si), self.grid, seg.x1 - 2, y - 1, w + 4, h + 3,
                 cardFill, quiet and 0.2 or 0.45, sepC, quiet and 0.25 or 0.6)
         elseif style == "lines" then
@@ -1848,7 +2102,7 @@ end
 
 local function CreateView(name, titleText, cfg)
     local self = setmetatable({
-        name = name, cfg = cfg, shown = {}, shownTiles = {}, tags = {}, seps = {}, cards = {}, rules = {},
+        name = name, cfg = cfg, shown = {}, shownTiles = {}, tags = {}, seps = {}, cards = {}, rules = {}, cardFrames = {},
         holders = {}, buttons = {}, footHolders = {}, tiles = {}, dirty = true, dataSeen = {},
     }, View)
 
@@ -1911,6 +2165,10 @@ local function CreateView(name, titleText, cfg)
     self.grid = grid
     grid:SetFrameLevel(base + 4)
     grid:SetSize(ContentWidth(cfg.columns), M().rowH)
+    local under = CreateFrame("Frame", nil, f)
+    under:SetFrameLevel(base + 3)
+    under:SetAllPoints(grid)
+    self.under = under
     local emptyText = grid:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     emptyText:SetPoint("TOPLEFT", 4, -8)
     emptyText:SetPoint("TOPRIGHT", grid, "TOPRIGHT", -4, -8)
