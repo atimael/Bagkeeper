@@ -13,7 +13,7 @@ A bag addon for **WoW Forever**. It displays items by category in a compact wind
 - **Bank window:**
   - live at the banker, including bank bag slots and buying new ones;
   - a saved copy you can browse anywhere.
-- **New-item glow:** new items glow until you close the window, including moves between bank and bags.
+- **New-item glow:** new items glow in their quality color, with a glint and a corner spark, until you close the window, including moves between bank and bags.
 - **Settings tabs:** click the gear to open General, Display, Item icons, Auto-open, Categories, Search, Profiles, Account, Wallet or Transfers. Right-click the gear for actions at your current location.
 - **Categories:** add search rules, assign items, arrange categories into collapsible sections, move or color labels, split categories by type, quality, equipment slot or expansion, and hide a category in bags or bank. Import or export Baganator category codes from the Categories tab.
 - **Display:** configure the bag and bank layouts, visually group identical stacks, show recent items, select toolbar shortcuts, and choose interactions that open the backpack.

@@ -1,5 +1,10 @@
 # Bagkeeper
 
+## 0.2.7
+
+- New items have a new highlight. A soft light glows inside the slot in the item's quality color, a glint crosses the icon, and a spark twinkles on the top right corner. The icon flashes once when the highlight comes on. The pink outline is gone.
+- The highlight no longer covers the slot rim, so you can read the rarity of a new item. Poor and common items glow white. With **Rarity-colored rims** off, every new item glows white.
+
 ## 0.2.6
 
 - Each theme now has its own category frames and buttons. FlareUI draws both with the FlareUI Thin edge. Forever puts a title plate above each category and uses the game's red buttons. Modern keeps its flat cards and gets bronze buttons. Blizzard uses the game's inset frame and its red panel buttons. The frames apply to the Cards category look. Lines and Plain are unchanged.
