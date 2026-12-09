@@ -505,6 +505,95 @@ local function HighlightRing(parent, inset, thickness, r, g, b, minAlpha, durati
     return ring, pulse
 end
 
+local function NewItemLight(b, ov)
+    local art = "Interface\\AddOns\\Bagkeeper\\Art\\"
+    local light = CreateFrame("Frame", nil, b)
+    light:SetAllPoints()
+
+    local inside = CreateFrame("Frame", nil, light)
+    -- one level under the rim, so the rim keeps showing the quality color
+    inside:SetFrameLevel(b:GetFrameLevel() + 1)
+    inside:SetPoint("TOPLEFT", 1, -1)
+    inside:SetPoint("BOTTOMRIGHT", -1, 1)
+    inside:SetClipsChildren(true)
+
+    local glow = inside:CreateTexture(nil, "ARTWORK")
+    glow:SetAllPoints()
+    glow:SetTexture(art .. "Glow.tga")
+    glow:SetBlendMode("ADD")
+    local breathe = glow:CreateAnimationGroup()
+    breathe:SetLooping("BOUNCE")
+    local dim = breathe:CreateAnimation("Alpha")
+    dim:SetFromAlpha(1)
+    dim:SetToAlpha(0.45)
+    dim:SetDuration(1.2)
+    dim:SetSmoothing("IN_OUT")
+
+    local sheen = inside:CreateTexture(nil, "ARTWORK", nil, 1)
+    sheen:SetSize(SLOT - 2, SLOT - 2)
+    sheen:SetPoint("LEFT", 1 - SLOT, 0)
+    sheen:SetTexture(art .. "Sheen.tga")
+    sheen:SetBlendMode("ADD")
+    local sweep = sheen:CreateAnimationGroup()
+    sweep:SetLooping("REPEAT")
+    local cross = sweep:CreateAnimation("Translation")
+    cross:SetOffset(2 * (SLOT - 1), 0)
+    cross:SetDuration(0.7)
+    cross:SetEndDelay(1.7)
+
+    local flash = inside:CreateTexture(nil, "ARTWORK", nil, 2)
+    flash:SetSize(SLOT * 2, SLOT * 2)
+    flash:SetPoint("CENTER")
+    flash:SetAtlas("bags-glow-flash")
+    flash:SetBlendMode("ADD")
+    flash:SetAlpha(0)
+    local pop = flash:CreateAnimationGroup()
+    pop:SetToFinalAlpha(true)
+    local fade = pop:CreateAnimation("Alpha")
+    fade:SetFromAlpha(1)
+    fade:SetToAlpha(0)
+    fade:SetDuration(0.6)
+    fade:SetSmoothing("OUT")
+
+    local above = CreateFrame("Frame", nil, light)
+    -- over the rim and under the item markers
+    above:SetFrameLevel(ov:GetFrameLevel() + 2)
+    above:SetAllPoints()
+    local spark = above:CreateTexture(nil, "ARTWORK")
+    spark:SetSize(23, 23)
+    spark:SetPoint("CENTER", above, "TOPRIGHT", -2.5, -2.5)
+    spark:SetTexture(art .. "Spark.tga")
+    spark:SetBlendMode("ADD")
+    spark:SetVertexColor(1, 0.94, 0.75)
+    local twinkle = spark:CreateAnimationGroup()
+    twinkle:SetLooping("BOUNCE")
+    local grow = twinkle:CreateAnimation("Scale")
+    grow:SetScaleFrom(0.55, 0.55)
+    grow:SetScaleTo(1.1, 1.1)
+    local turn = twinkle:CreateAnimation("Rotation")
+    turn:SetDegrees(-45)
+    local brighten = twinkle:CreateAnimation("Alpha")
+    brighten:SetFromAlpha(0.5)
+    brighten:SetToAlpha(1)
+    for _, part in ipairs({ grow, turn, brighten }) do
+        part:SetDuration(0.8)
+        part:SetSmoothing("IN_OUT")
+    end
+
+    local groups = { breathe, sweep, pop, twinkle }
+    light:SetScript("OnShow", function()
+        for _, group in ipairs(groups) do group:Play() end
+    end)
+    light:SetScript("OnHide", function()
+        for _, group in ipairs(groups) do
+            if group:IsPlaying() then group:Stop() end
+        end
+    end)
+    light.glow = glow
+    light:Hide()
+    return light
+end
+
 local function SkinButton(b)
     if b.bagkeeperSkinned then return end
     b.bagkeeperSkinned = true
@@ -547,12 +636,11 @@ local function SkinButton(b)
     b.bagkeeperGearMark:SetPoint("TOPLEFT", 2, -2)
     b.bagkeeperGearMark:SetTextColor(0.45, 1, 0.45)
     b.bagkeeperBound:Hide()
-    b.bagkeeperNew, b.bagkeeperPulse = HighlightRing(ov, 1, 2, 1, 0.3, 0.75, 0.70, 0.9)
+    b.bagkeeperNew = NewItemLight(b, ov)
     b.bagkeeperHit, b.bagkeeperHitPulse = HighlightRing(ov, 3, 1, 1, 1, 1, 0.65, 0.5)
     if b.UpdateNewItem then hooksecurefunc(b, "UpdateNewItem", HideBlizzardNew) end
     b:HookScript("OnShow", HideBlizzardNew)
     b:HookScript("OnHide", function(self)
-        if self.bagkeeperPulse:IsPlaying() then self.bagkeeperPulse:Stop() end
         self.bagkeeperNew:Hide()
         self.bagkeeperHitPulse:Stop()
         self.bagkeeperHit:Hide()
@@ -695,12 +783,13 @@ local function Dress(b, info, entry)
     inventory.PaintWidgets(b,entry)
     if db.greyJunk and junk and b.bagkeeperIcon then b.bagkeeperIcon:SetDesaturated(true) end
     local isNew = db.flashNew and entry and entry.isNew or false
-    b.bagkeeperNew:SetShown(isNew)
     if isNew then
-        if not b.bagkeeperPulse:IsPlaying() then b.bagkeeperPulse:Play() end
-    elseif b.bagkeeperPulse:IsPlaying() then
-        b.bagkeeperPulse:Stop()
+        local r, g, bl = 1, 1, 1
+        local quality = info and info.quality or 0
+        if db.rarity and quality >= 2 then r, g, bl = C_Item.GetItemQualityColor(quality) end
+        b.bagkeeperNew.glow:SetVertexColor(r + (1 - r) * 0.2, g + (1 - g) * 0.2, bl + (1 - bl) * 0.2)
     end
+    b.bagkeeperNew:SetShown(isNew)
 end
 
 -- Both kinds of button can be filled again with an empty slot. Reset the template's state too.
@@ -2088,10 +2177,7 @@ function View:Closed()
     self.similarID = nil
     if self.search:GetText() ~= "" then self.search:SetText("") end
     self:MarkSeen()
-    for b in pairs(self.shown) do
-        if b.bagkeeperPulse:IsPlaying() then b.bagkeeperPulse:Stop() end
-        b.bagkeeperNew:Hide()
-    end
+    for b in pairs(self.shown) do b.bagkeeperNew:Hide() end
     if self.OnHide then self:OnHide() end
 end
 
