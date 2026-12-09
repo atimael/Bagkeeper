@@ -7,7 +7,7 @@ A bag addon for **WoW Forever**. It displays items by category in a compact wind
 - **Ammo:** the name shows how full your quiver or ammo pouch is, such as `Ammo 14/14`. **Collapse ammo** (Display tab, or click the name) shows one tile per kind of ammo with its total count.
 - **Hide keys** (Display tab) removes keys from the bag window.
 - **Window size:** the width follows your column setting. The footer sits beneath the last visible row.
-- **Themes:** FlareUI, Forever, Modern and Blizzard.
+- **Themes:** FlareUI, Forever, Modern and Blizzard. Each theme has its own window frame, category frames and buttons.
 - **Layout settings:** icon size, slot and category spacing, name size, each category on its own row, and boxes, lines or plain.
 - **Columns:** drag the window's corner, or use the slider in settings.
 - **Bank window:**

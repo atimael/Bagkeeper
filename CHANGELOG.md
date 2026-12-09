@@ -1,5 +1,12 @@
 # Bagkeeper
 
+## 0.2.6
+
+- Each theme now has its own category frames and buttons. FlareUI draws both with the FlareUI Thin edge. Forever puts a title plate above each category and uses the game's red buttons. Modern keeps its flat cards and gets bronze buttons. Blizzard uses the game's inset frame and its red panel buttons. The frames apply to the Cards category look. Lines and Plain are unchanged.
+- Without FlareUI installed, the FlareUI theme keeps the flat cards and uses the bronze buttons.
+- Buttons now show when they are pressed or disabled.
+- Toolbar shortcuts follow the theme. In the Forever theme they now sit above the window frame, which used to cover their lower part.
+
 ## 0.2.5
 
 - Fixed: clicks and drags on items in the bag window often did nothing, so items could not be attached to mail or moved within the bags. Since 0.2.4, item data the game loaded made the window redraw itself several times a second, and each redraw cancelled the click in progress. The window now redraws only when an item it shows needs the new data, and a redraw no longer interrupts a click or drag.
