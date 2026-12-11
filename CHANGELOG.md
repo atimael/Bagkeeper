@@ -1,5 +1,9 @@
 # Bagkeeper
 
+## 0.2.8
+
+- Fixed: in the Blizzard theme, the frame's title band covered the title and the close button of the bag, bank and settings windows. Both now show.
+
 ## 0.2.7
 
 - New items have a new highlight. A soft light glows inside the slot in the item's quality color, a glint crosses the icon, and a spark twinkles on the top right corner. The icon flashes once when the highlight comes on. The pink outline is gone.
