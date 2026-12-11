@@ -903,6 +903,8 @@ local function BuildSkin(f)
     if ok and blizz then
         blizz:SetAllPoints()
         blizz:SetFrameLevel(f:GetFrameLevel())
+        -- the template puts its border at frame level 500, over the title and the close button
+        blizz.NineSlice:SetFrameLevel(f:GetFrameLevel() + 1)
         blizz:EnableMouse(false)
         if ButtonFrameTemplate_HidePortrait then pcall(ButtonFrameTemplate_HidePortrait, blizz) end
         if ButtonFrameTemplate_HideButtonBar then pcall(ButtonFrameTemplate_HideButtonBar, blizz) end
