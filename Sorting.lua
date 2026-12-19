@@ -64,6 +64,8 @@ end
 
 local function ItemOrder(a, b)
     if a.kind ~= b.kind then return a.kind < b.kind end
+    if a.tier ~= b.tier then return a.tier < b.tier end
+    if a.tier and a.ilvl ~= b.ilvl then return a.ilvl < b.ilvl end
     local qa, qb = a.info.quality or 1, b.info.quality or 1
     if qa ~= qb then return qa > qb end
     if a.ilvl ~= b.ilvl then return a.ilvl > b.ilvl end
@@ -80,10 +82,14 @@ end
 function inv.SortCategory(list, key)
     -- Calculate the keys once. A comparison must never trigger item loading.
     for _, e in ipairs(list) do
-        if key == "consumable" then
+        e.tier = nil
+        if key == "trade" then
+            e.kind, e.tier = inv.TradeOrder(e)
+        elseif key == "consumable" then
             e.kind = e.classID == 0 and ConsumableKind(e) or OTHER
-        elseif key == "trade" or key == "recipe" or key == "container" or key == "misc" then
+        elseif key == "recipe" or key == "container" or key == "misc" then
             e.kind = e.classID * 256 + e.subclassID
+            e.tier = e.ilvl
         else
             -- In particular, keep the best gear and ammunition first.
             e.kind = 0

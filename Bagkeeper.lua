@@ -328,10 +328,6 @@ local function IsHearthItem(info)
     return name ~= nil and HEARTHSTONE_NAMES[(strlower or string.lower)(name)] == true
 end
 
--- The Waylaid Crates are filled with crafting materials and the game keeps them in the reagent bag,
--- but their item class is Consumable. They belong with the trade goods.
-local function IsTradeCrate(id) return (id >= 248682 and id <= 248699) or (id >= 248702 and id <= 248713) end
-
 local function CategoryOf(bag, info, quest)
     local _, _, _, equipLoc, _, classID = GetItemInfoInstant(info.itemID)
     if IsHearthItem(info) then return "hearthstone" end
@@ -343,7 +339,7 @@ local function CategoryOf(bag, info, quest)
     if classID == CLASS.Projectile or equipLoc == "INVTYPE_AMMO" then return "ammo" end
     if classID == CLASS.Weapon or classID == CLASS.Armor
         or (equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE") then return "equipment" end
-    if IsTradeCrate(info.itemID) then return "trade" end
+    if inventory.IsTradeSupply(info.itemID) then return "trade" end
     if classID == CLASS.Consumable then return "consumable" end
     if classID == CLASS.Tradegoods or classID == CLASS.Reagent or classID == CLASS.Gem
         or classID == CLASS.ItemEnhancement then return "trade" end
@@ -1498,43 +1494,60 @@ function View:Rule(i)
     return r
 end
 
--- The baseline counts copies still owned from the last acknowledged display.
--- Spending a stack lowers that count so reacquiring copies can light them again.
+-- A saved inventory can predate the per-window seen counts. It is a fallback
+-- only: an inventory snapshot can include loot the player hasn't seen yet.
+function View:InitialBaseline(key)
+    local saved
+    if self == inventory.bags then
+        local character = db.characters[key]
+        saved = character and character.bags
+    else
+        saved = db.banks[key]
+    end
+    if type(saved) ~= "table" or not saved.items or (saved.total or 0) == 0 then return end
+    local totals = {}
+    for _, s in ipairs(saved.items) do
+        if s.itemID then totals[s.itemID] = (totals[s.itemID] or 0) + (s.count or 1) end
+    end
+    return totals
+end
+
+local function LowerCounts(counts, totals)
+    for id, count in pairs(counts) do
+        if (totals[id] or 0) < count then counts[id] = totals[id] end
+    end
+end
+
+-- Restore seen counts even when a slot is still loading after a UI reload.
+-- Only a complete read can establish a first inventory or prove a decrease.
 function View:Track(data)
     local key = CharacterKey()
     self.missing = data.live and data.missing or nil
-    if not data.ready then
-        if data.live then self:Retry() end
-        -- Not every slot reads yet. Light what does read against the last acknowledged counts, but
-        -- change no counts: a slot still loading would look like an item used up.
-        if key and self.baseline then
-            local totals = TotalsOf(data.groups)
-            for _, list in pairs(data.groups) do
-                for _, e in ipairs(list) do e.isNew = totals[e.info.itemID] > (self.baseline[e.info.itemID] or 0) end
-            end
-        end
-        return
-    end
-    self.retries = 0
+    if data.ready then self.retries = 0
+    elseif data.live then self:Retry() end
     if not key then return end
     local totals = TotalsOf(data.groups)
-    self.nextRecentExpiry=nil
-    local now=time()
     if not self.baseline then
         local seen = db.seen[key] or {}
+        self.baseline = seen[self.name] or self:InitialBaseline(key)
+        if not self.baseline and data.ready then self.baseline = CopyTable(totals) end
+        if not self.baseline then return end
         db.seen[key] = seen
-        self.baseline = seen[self.name] or (self.InitialBaseline and self:InitialBaseline()) or CopyTable(totals)
         seen[self.name] = self.baseline
     end
+    data.totals = totals
     local previous = self.lastTotals or self.baseline
-    for id, count in pairs(self.baseline) do
-        if (totals[id] or 0) < count then self.baseline[id] = totals[id] end
+    local now = time()
+    if data.ready then
+        self.nextRecentExpiry = nil
+        LowerCounts(self.baseline, totals)
+        if self.presentedTotals then LowerCounts(self.presentedTotals, totals) end
     end
     for _, list in pairs(data.groups) do
         for _, e in ipairs(list) do
             local id = e.info.itemID
             e.isNew = totals[id] > (self.baseline[id] or 0)
-            if inventory.features.recent then
+            if data.ready and inventory.features.recent then
                 self.recentTimes = self.recentTimes or {}
                 if totals[id] > (previous[id] or 0)
                     and (inventory.features.includeOwned or (self.baseline[id] or 0) == 0) then self.recentTimes[id] = now end
@@ -1545,20 +1558,21 @@ function View:Track(data)
             end
         end
     end
-    self.lastTotals = totals
+    if data.ready then self.lastTotals = totals end
 end
 
--- A loot event may arrive after the last draw but before Close. Acknowledge only
--- the quantities the player had an opportunity to see in this open window.
+-- Only a visible button can acknowledge loot. A closed category, a hidden
+-- window warming up or a bag update just before close must not consume it.
+function View:Presented(b, e, data)
+    if not (e and e.isNew and b:IsVisible()) then return end
+    local id = e.info.itemID
+    self.presentedTotals = self.presentedTotals or {}
+    self.presentedTotals[id] = max(self.presentedTotals[id] or 0, data.totals[id])
+end
+
 function View:MarkSeen()
-    local key = CharacterKey()
-    if not key or not self.presentedTotals then return end
-    self.baseline = CopyTable(self.presentedTotals)
-    for id, count in pairs(self.baseline) do
-        if (self.lastTotals[id] or 0) < count then self.baseline[id] = self.lastTotals[id] end
-    end
-    db.seen[key] = db.seen[key] or {}
-    db.seen[key][self.name] = self.baseline
+    if not self.presentedTotals then return end
+    for id, count in pairs(self.presentedTotals) do self.baseline[id] = count end
     self.presentedTotals = nil
 end
 
@@ -1590,11 +1604,13 @@ function View:RefreshInPlace(data)
         e.live = true
         self.shown[b] = e
         FillLive(b, e.info, e)
+        self:Presented(b, e, data)
     end
     for _, b in ipairs(self.shownTiles) do
         local bag, slot = b:GetBagID(), b:GetID()
         local e = entries[bag] and entries[bag][slot]
         FillLive(b, e and e.info, e)
+        self:Presented(b, e, data)
         b.bagkeeperFreeCount = nil
         for _, tile in ipairs(data.tiles) do
             if not e and tile.key == b.bagkeeperFamily then b.bagkeeperFreeCount = tile.count end
@@ -1604,7 +1620,6 @@ function View:RefreshInPlace(data)
     if self.RefreshBankSlots then self:RefreshBankSlots() end
     self:RefreshFooter(data)
     self:ApplySearch()
-    if data.ready and self.frame:IsVisible() then self.presentedTotals = self.lastTotals end
 end
 
 -- Both the grid and the Sort button use the same assignments, sections and order.
@@ -2032,6 +2047,7 @@ function View:Layout(warm)
             b.bagkeeperFree:Hide()
             b:Show()
             self:FillButton(b, p.e.info, p.e)
+            self:Presented(b, p.e, data)
             if p.e.displayCount and SetItemButtonCount then
                 SetItemButtonCount(b, p.e.displayCount)
                 if b.Count and inventory.features.corners.Count=="hidden" then b.Count:Hide() end
@@ -2092,7 +2108,6 @@ function View:Layout(warm)
     self:ApplySearch()
     inventory.AttachNavigation(self)
     inventory.PlaceRegions(self)
-    if data.ready and self.frame:IsVisible() then self.presentedTotals = self.lastTotals end
 end
 
 -- A slot can report its item a moment before the item's data, and no other event has to follow.
@@ -2706,8 +2721,8 @@ local function BuildBankWindow()
                 local cat = s.cat
                 -- Older copies stored the displayed category, which could depend on the toggles.
                 if not saved.tiles and cat ~= "quest" then cat = CategoryOf(s.bag, info) end
-                -- copies saved up to 0.2.8 have the crates as consumables
-                if cat == "consumable" and IsTradeCrate(s.itemID) then cat = "trade" end
+                -- Older snapshots can list raw catches or crates as consumables.
+                if cat == "consumable" and inventory.IsTradeSupply(s.itemID) then cat = "trade" end
                 local e = MakeEntry(s.bag or 0, s.slot or i, info, Shown(cat))
                 e.inSet = s.inSet
                 tinsert(data.groups[e.cat], e)
@@ -2734,17 +2749,6 @@ local function BuildBankWindow()
     end
 
     function bank:ReleaseAll() self.poolUsed = 0 end
-
-    -- new in the bank = more than the saved copy from the last visit had
-    function bank:InitialBaseline()
-        local saved = db.banks[CharacterKey()]
-        if type(saved) ~= "table" or not saved.items or (saved.total or 0) == 0 then return nil end
-        local totals = {}
-        for _, s in ipairs(saved.items) do
-            if s.itemID then totals[s.itemID] = (totals[s.itemID] or 0) + (s.count or 1) end
-        end
-        return totals
-    end
 
     function bank:ButtonFor(e)
         if e.live then return self:LiveButtonFor(e) end
@@ -3390,10 +3394,11 @@ local function OnEvent(_, event, ...)
     elseif event == "ADDON_LOADED" then
         if bankOpen and not bankHooked then HookBankFrame() ParkBankFrame() end
     elseif event == "PLAYER_LOGOUT" then
+        -- /reload fires this too. Save the inventory without treating the UI
+        -- shutdown as the player closing the bags or bank.
+        bags.presentedTotals, bank.presentedTotals = nil, nil
         local data, key = bags:Collect(), inventory.RememberMoney()
         if key and data.ready then db.characters[key].bags = inventory.Snapshot(data) end
-        if bags.active then bags:MarkSeen() end
-        if bank.active then bank:MarkSeen() end
     elseif event == "BANKFRAME_OPENED" then
         if inventory.companion and bank.frame:IsShown() then bank:SetOpen(false) end
         bankOpen = true

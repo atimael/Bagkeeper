@@ -1,5 +1,12 @@
 # Bagkeeper
 
+## 0.2.10
+
+- Trade Goods now sort by material from low tier to high in bags and the character bank. Linen, Wool, Silk, Mageweave and Runecloth stay together, followed by higher-tier cloth, bolts and thread. Leather, hides, ore, bars and enchanting supplies each follow their own progression.
+- Raw fish stay together, including fish used to make oils. Meat and eggs have separate groups. Cooked fish stays with food.
+- Recipes, bags and miscellaneous items now sort from low to high level within each type.
+- New items keep their glow across UI reloads and while their category is collapsed. The glow clears when you close a window that showed the item.
+
 ## 0.2.9
 
 - Click **Sort** at the top of your bags or character bank to combine partial stacks, fill specialty bags and arrange items by category. Sorting includes hidden and collapsed categories. It keeps bags and bank separate and leaves the keyring alone. Click **Stop** to interrupt it.
