@@ -1,10 +1,12 @@
 # Bagkeeper
 
-A bag addon for **WoW Forever**. It displays items by category in a compact window styled like FlareUI. Items stay in their original bag slots.
+A bag addon for **WoW Forever**. It displays items by category in a compact window styled like FlareUI. Opening a window leaves every item in its original slot.
 
 ## Features
-- **Categories:** Hearthstone, Keys, Quest, Equipment, Consumables, Trade Goods, Recipes, Bags, Miscellaneous, Junk and Ammo. The hearthstone (with the Cozy Sleeping Bag) and keys always come first and ammo always comes last, just above the empty slots. Within a category, items sort by quality, then item level. A category is as wide as its items: a name that does not fit is cut short, and its header's tooltip shows it in full. A category is never split between rows: one that does not fit beside the previous one starts the next row. Turn a category off and its items go to Miscellaneous. Each empty-slot family starts on its own row.
-- **Ammo:** the name shows how full your quiver or ammo pouch is, such as `Ammo 14/14`. **Collapse ammo** (Display tab, or click the name) shows one tile per kind of ammo with its total count.
+- **Sort** at the top of either window moves items in that storage only. It combines compatible stacks up to the item limit, fills available specialty slots such as ammo pouches, then arranges items by category within each bag type. It includes hidden and collapsed categories and leaves the keyring alone. Sorting the bank requires a visit to a banker. Click **Stop** to interrupt sorting. Closing the window or entering combat also stops further moves.
+- **Consumables** appear in this order in both windows. Health food comes first, followed by mana drinks, healing potions, mana potions, other potions and everything else. Trade goods, recipes, bags and miscellaneous items are grouped by type. Within each group, higher quality comes first, then higher item level.
+- **Categories:** Hearthstone, Keys, Quest, Equipment, Consumables, Trade Goods, Recipes, Bags, Miscellaneous, Junk and Ammo. The hearthstone (with the Cozy Sleeping Bag) and keys always come first and ammo always comes last, just above the empty slots. A category is as wide as its items: a name that does not fit is cut short, and its header's tooltip shows it in full. A category is never split between rows: one that does not fit beside the previous one starts the next row. Turn a category off and its items go to Miscellaneous. Each empty-slot family starts on its own row.
+- **Ammo** shows how full your quiver or ammo pouch is. If you also carry ammo in regular bags, `Ammo 11 · Pouch 1/16` means 11 stacks in total, one of them in the pouch. Hover over the heading to see how many stacks are in other bags. **Collapse ammo** (Display tab, or click the name) shows one tile per kind of ammo with its total count.
 - **Hide keys** (Display tab) removes keys from the bag window.
 - **Window size:** the width follows your column setting. The footer sits beneath the last visible row.
 - **Themes:** FlareUI, Forever, Modern and Blizzard. Each theme has its own window frame, category frames and buttons.

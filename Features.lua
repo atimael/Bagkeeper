@@ -261,6 +261,18 @@ function inv.Toolbar(view)
     if view.bankButton then view.bankButton:SetShown(visible and inv.features.showBankButton) end
     view.bkShortcuts=view.bkShortcuts or {}
     local previous
+    -- On small grids the search box needs the full row. Put Sort above it
+    -- alongside the optional shortcuts instead of squeezing the text field.
+    local sort = view.sortButton
+    sort:ClearAllPoints()
+    if view.narrow then
+        sort:SetPoint("BOTTOMLEFT",view.frame,"TOPLEFT",6,1+(view.toolbarLift or 0))
+        previous = sort
+    else
+        sort:SetPoint("RIGHT",view.gear,"LEFT",-6,0)
+    end
+    sort:SetShown(visible)
+    view.search:SetPoint("RIGHT",view.narrow and view.gear or sort,"LEFT",-8,0)
     for _,label in ipairs({"Guild","Account","Wallet","Group","Layout","Transfer"}) do
         local b=view.bkShortcuts[label]
         if inv.features.toolbar[label] and visible then

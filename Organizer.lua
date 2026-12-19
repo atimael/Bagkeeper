@@ -102,20 +102,20 @@ local function SubLabel(e, kind)
     return ""
 end
 
-function inv.CategoryRuns(view, display, groups, compare)
+function inv.CategoryRuns(view, display, groups, physical)
     local f = inv.features
     local hidden = view == inv.bank and f.hiddenBank or f.hiddenBags
     local head, sections, loose, tail = {}, {}, {}, {}
     for _, cat in ipairs(inv.OrderCategories(display, f.categoryOrder)) do
         local list = groups[cat.key]
-        if list and #list > 0 and not hidden[cat.key] then
+        if list and #list > 0 and (physical or not hidden[cat.key]) then
             local section = f.membership[cat.key]
             local runs = place[cat.key] == "first" and head or place[cat.key] == "last" and tail or loose
             if section and tContains(f.sections, section) then
                 sections[section] = sections[section] or {}
                 runs = sections[section]
             end
-            table.sort(list, compare)
+            inv.SortCategory(list, cat.key)
             local subsets, labels = {}, {}
             for _, e in ipairs(list) do
                 local label = SubLabel(e, f.splits[cat.key]) or ""
@@ -129,7 +129,7 @@ function inv.CategoryRuns(view, display, groups, compare)
                 for _, e in ipairs(items) do e.label = label end
                 local group = f.stackOverrides[cat.key]
                 if group == nil then group = f.grouped end
-                runs[#runs+1] = {key = cat.key, label = label, list = group and GroupStacks(items) or items,
+                runs[#runs+1] = {key = cat.key, label = label, list = group and not physical and GroupStacks(items) or items,
                     count = #items, color = f.colors[cat.key], newRow = f.breaks[cat.key]}
             end
         end
@@ -142,7 +142,7 @@ function inv.CategoryRuns(view, display, groups, compare)
             for _, child in ipairs(children) do count = count + child.count end
             local key = "section:" .. section
             result[#result+1] = {key = key, label = section, count = count, list = {{}}, heading = true, newRow = true}
-            if not BagkeeperDB.collapsed[view.name .. "/" .. key] then
+            if physical or not BagkeeperDB.collapsed[view.name .. "/" .. key] then
                 for _, child in ipairs(children) do result[#result+1] = child end
             end
         end

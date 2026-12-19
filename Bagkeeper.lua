@@ -247,7 +247,7 @@ local function BankList()
         if SlotCount(bank) > 0 then list[#list + 1] = bank end
         for i = 1, (NUM_BANKBAGSLOTS or 7) do
             local id = NUM_BAGS + i
-            if SlotCount(id) > 0 then list[#list + 1] = id end
+            if id ~= REAGENT and SlotCount(id) > 0 then list[#list + 1] = id end
         end
     end
     return list
@@ -328,6 +328,10 @@ local function IsHearthItem(info)
     return name ~= nil and HEARTHSTONE_NAMES[(strlower or string.lower)(name)] == true
 end
 
+-- The Waylaid Crates are filled with crafting materials and the game keeps them in the reagent bag,
+-- but their item class is Consumable. They belong with the trade goods.
+local function IsTradeCrate(id) return (id >= 248682 and id <= 248699) or (id >= 248702 and id <= 248713) end
+
 local function CategoryOf(bag, info, quest)
     local _, _, _, equipLoc, _, classID = GetItemInfoInstant(info.itemID)
     if IsHearthItem(info) then return "hearthstone" end
@@ -339,28 +343,12 @@ local function CategoryOf(bag, info, quest)
     if classID == CLASS.Projectile or equipLoc == "INVTYPE_AMMO" then return "ammo" end
     if classID == CLASS.Weapon or classID == CLASS.Armor
         or (equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE") then return "equipment" end
+    if IsTradeCrate(info.itemID) then return "trade" end
     if classID == CLASS.Consumable then return "consumable" end
     if classID == CLASS.Tradegoods or classID == CLASS.Reagent or classID == CLASS.Gem
         or classID == CLASS.ItemEnhancement then return "trade" end
     if classID == CLASS.Recipe then return "recipe" end
     return "misc"
-end
-
--- a fixed order, so items keep their places between updates: best quality first, then highest
--- item level, then kind, name, bigger stacks, and the slot as the last word
-local function SortItems(a, b)
-    local qa, qb = a.info.quality or 1, b.info.quality or 1
-    if qa ~= qb then return qa > qb end
-    local la, lb = a.ilvl or 0, b.ilvl or 0
-    if la ~= lb then return la > lb end
-    if a.classID ~= b.classID then return a.classID < b.classID end
-    if a.subclassID ~= b.subclassID then return a.subclassID < b.subclassID end
-    if a.equipLoc ~= b.equipLoc then return a.equipLoc < b.equipLoc end
-    if a.name ~= b.name then return a.name < b.name end
-    local ca, cb = a.info.stackCount or 1, b.info.stackCount or 1
-    if ca ~= cb then return ca > cb end
-    if a.bag ~= b.bag then return a.bag < b.bag end
-    return a.slot < b.slot
 end
 
 -- itemID -> how many, over every live item in the groups
@@ -389,7 +377,7 @@ local function CollectLive(bagList)
     local groups, emptyList, tiles, byKey = NewGroups(), {}, {}, {}
     local free, total, ready, missing = 0, 0, true, nil
     local mainFree, mainTotal = 0, 0   -- general bags only: what any item can go into
-    local ammoUsed, ammoTotal = 0, 0   -- quivers and ammo pouches
+    local ammoSlots   -- quivers and ammo pouches
     for _, bag in ipairs(bagList) do
         local slots = SlotCount(bag)
         local reported, family
@@ -400,7 +388,8 @@ local function CollectLive(bagList)
             if invSlot and GetInventoryItemID("player", invSlot) then ready = false end
         end
         if bag ~= KEYRING then total = total + slots end
-        local general = bag ~= KEYRING and bag ~= REAGENT and (family or 0) == 0
+        local key = bag == REAGENT and "reagent" or (family or 0)
+        local general = bag ~= KEYRING and key == 0
         if general then mainTotal = mainTotal + slots end
         for slot = 1, slots do
             local info = C_Container.GetContainerItemInfo(bag, slot)
@@ -408,7 +397,7 @@ local function CollectLive(bagList)
                 local cat = CategoryOf(bag, info, C_Container.GetContainerItemQuestInfo(bag, slot))
                 local e = MakeEntry(bag, slot, info, Shown(cat))
                 e.category = cat
-                e.live = true
+                e.live, e.family = true, key
                 if inventory.features.junkProvider ~= "quality" and inventory.IsJunk(e) then e.cat, e.category, e.label = Shown("junk"), "junk", CATEGORY_LABEL[Shown("junk")] end
                 tinsert(groups[e.cat], e)
             else
@@ -429,7 +418,6 @@ local function CollectLive(bagList)
             end
             if bag ~= KEYRING and not (info and info.itemID) then
                 free = free + 1
-                local key = bag == REAGENT and "reagent" or (family or 0)
                 local e = EmptyEntry(bag, slot)
                 e.live, e.family = true, key
                 emptyList[#emptyList + 1] = e
@@ -445,15 +433,19 @@ local function CollectLive(bagList)
         end
         if bag ~= KEYRING and slots > 0 and reported ~= free - before then ready = false end
         if FamilyName(family) == "Ammo" then
-            ammoTotal = ammoTotal + slots
-            ammoUsed = ammoUsed + slots - (free - before)
+            local name = family == 1 and "Quiver" or family == 2 and "Pouch" or "Ammo bags"
+            ammoSlots = ammoSlots or { used = 0, total = 0, name = name, bags = {} }
+            if ammoSlots.name ~= name then ammoSlots.name = "Ammo bags" end
+            ammoSlots.bags[bag] = true
+            ammoSlots.total = ammoSlots.total + slots
+            ammoSlots.used = ammoSlots.used + slots - (free - before)
         end
     end
     -- the general bags' free space first, then special bags, the crafting bag last
     sort(tiles, function(a, b) return FamilyRank(a.key) < FamilyRank(b.key) end)
     return { groups = groups, emptyList = emptyList, tiles = tiles, free = free, total = total,
              mainFree = mainFree, mainTotal = mainTotal, live = true, ready = ready and total > 0,
-             missing = missing, ammoSlots = ammoTotal > 0 and { used = ammoUsed, total = ammoTotal } or nil }
+             missing = missing, ammoSlots = ammoSlots }
 end
 
 --------------------------------------------------
@@ -1304,13 +1296,13 @@ function View:ApplyTheme()
     else
         self.search:SetPoint("LEFT", self.title, "RIGHT", 14, 0)
     end
-    self.search:SetPoint("RIGHT", self.gear, "LEFT", -8, 0)
     -- Blizzard's search box art, or a dark field with a thin bronze edge
     for _, key in ipairs({ "Left", "Right", "Middle", "Mid" }) do
         if self.search[key] then self.search[key]:SetAlpha(t.blizzard and 1 or 0) end
     end
     self.searchField:SetShown(not t.blizzard and inventory.features.showSearch)
     self.toolbarLift = t.toolbarLift
+    self.narrow = ContentWidth(self.cfg.columns) < 280
     inventory.Toolbar(self)
     inventory.SkinChanged(f)
     PlaceDivider(self.topDivider, f, "TOP", -t.topH)
@@ -1615,6 +1607,46 @@ function View:RefreshInPlace(data)
     if data.ready and self.frame:IsVisible() then self.presentedTotals = self.lastTotals end
 end
 
+-- Both the grid and the Sort button use the same assignments, sections and order.
+-- Temporary display choices must not omit slots or move recent items out of their category.
+function View:ItemRuns(data, physical)
+    local display = {}
+    for _, rule in ipairs(inventory.rules) do
+        display[#display + 1] = rule
+        data.groups[rule.key] = {}
+    end
+    for _, c in ipairs(CATEGORIES) do display[#display + 1] = c end
+    if #inventory.rules > 0 or next(db.manualCategories) then
+        local grouped, labels = {}, {}
+        for _, c in ipairs(display) do grouped[c.key], labels[c.key] = {}, c.label end
+        for _, c in ipairs(CATEGORIES) do
+            for _, e in ipairs(data.groups[c.key]) do
+                -- rules leave the hearthstone, keys and ammo in their fixed places; a drag still moves them
+                local target = db.manualCategories[e.info.itemID]
+                    or (not inventory.FixedPlace(e.cat) and inventory.Classify(e, inventory.rules))
+                if not grouped[target] then target = e.cat end
+                if CATEGORY_LABEL[target] then target = Shown(target) end
+                e.label = labels[target]
+                tinsert(grouped[target], e)
+            end
+        end
+        data.groups = grouped
+    end
+    if not physical and inventory.features.recent then
+        local recent = {}
+        for _, cat in ipairs(display) do
+            -- a new hearthstone, key or ammo stays in its fixed place
+            local list = inventory.FixedPlace(cat.key) and {} or data.groups[cat.key]
+            for i = #list, 1, -1 do
+                if list[i].recent then recent[#recent + 1] = table.remove(list, i) end
+            end
+        end
+        table.insert(display, 1, {key = "recent", label = "Recent items"})
+        data.groups.recent = recent
+    end
+    return inventory.CategoryRuns(self, display, data.groups, physical)
+end
+
 function View:Layout(warm)
     if not warm and not self.frame:IsShown() then self.dirty = true return end
     self.dirty = false
@@ -1643,6 +1675,7 @@ function View:Layout(warm)
     if self.geometryPending then self:ApplyGeometry() end
     if self.themePending then self:ApplyTheme() end
     self.laidOutLive = data.live
+    inventory.UpdateSortButton(self)
     self.hasLayout = true
 
     -- A button placed again stays shown: hiding a button, even for a moment, drops the click or
@@ -1667,7 +1700,6 @@ function View:Layout(warm)
 
     -- the runs, in category order; empty slots last when each is shown
     local runs = {}
-    local display = {}
     -- Filter only the visible grid. Bank snapshots and ownership totals need all slots.
     -- "Hide keys" hides every key in the bag window, in the keyring or in a bag, wherever it is sorted
     local function IsHidden(e)
@@ -1693,53 +1725,34 @@ function View:Layout(warm)
         table.sort(all, function(a, b) return a.bag < b.bag or (a.bag == b.bag and a.slot < b.slot) end)
         if #all > 0 then runs[1] = { key = "all", label = "Items", list = inventory.features.grouped and inventory.GroupStacks(all) or all, count = #all } end
     else
-        for _, rule in ipairs(inventory.rules) do
-            display[#display + 1] = rule
-            data.groups[rule.key] = {}
-        end
-        for _, c in ipairs(CATEGORIES) do display[#display + 1] = c end
-        if #inventory.rules > 0 or next(db.manualCategories) then
-            local grouped, labels = {}, {}
-            for _, c in ipairs(display) do grouped[c.key], labels[c.key] = {}, c.label end
-            for _, c in ipairs(CATEGORIES) do
-                for _, e in ipairs(data.groups[c.key]) do
-                    -- rules leave the hearthstone, keys and ammo in their fixed places; a drag still moves them
-                    local target = db.manualCategories[e.info.itemID]
-                        or (not inventory.FixedPlace(e.cat) and inventory.Classify(e, inventory.rules))
-                    if not grouped[target] then target = e.cat end
-                    if CATEGORY_LABEL[target] then target = Shown(target) end
-                    e.label = labels[target]
-                    tinsert(grouped[target], e)
-                end
-            end
-            data.groups = grouped
-        end
+        runs = self:ItemRuns(data)
     end
-    if #display > 0 then
-        if inventory.features.recent then
-            local recent = {}
-            for _, cat in ipairs(display) do
-                -- a new hearthstone, key or ammo stays in its fixed place
-                local list = inventory.FixedPlace(cat.key) and {} or data.groups[cat.key]
-                for i = #list, 1, -1 do
-                    if list[i].recent then recent[#recent + 1] = table.remove(list, i) end
-                end
-            end
-            table.insert(display, 1, {key = "recent", label = "Recent items"})
-            data.groups.recent = recent
-        end
-        runs = inventory.CategoryRuns(self, display, data.groups, SortItems)
-    end
-    -- Ammo: how full the quiver is, beside the name ("14/14"). Folded, it shows one tile per kind
-    -- of ammo with the total count, and the quiver's free slots leave the empty rows.
+    -- The category includes ammo in ordinary bags. Count physical stacks before folding,
+    -- including those already grouped into a single tile by the display settings.
     local ammoFolded = false
     for _, run in ipairs(runs) do
         if run.key == "ammo" then
             local q = data.ammoSlots
             if q then
                 local c = q.used >= q.total and "66dd66" or q.used * 4 <= q.total and "ff8844" or "ffffff"
-                run.countText = "|cff" .. c .. q.used .. "/" .. q.total .. "|r"
-                run.tip = ("Quiver or ammo pouch: %d of %d slots filled."):format(q.used, q.total)
+                run.ammoFill = "|cff" .. c .. q.used .. "/" .. q.total .. "|r"
+                local outside = 0
+                for _, e in ipairs(run.list) do
+                    if e.members then
+                        for _, stack in ipairs(e.members) do
+                            if not q.bags[stack.bag] then outside = outside + 1 end
+                        end
+                    elseif not q.bags[e.bag] then
+                        outside = outside + 1
+                    end
+                end
+                if outside > 0 or run.count ~= q.used then run.ammoLabel = q.name end
+                run.tip = ("%s: %d of %d slots filled."):format(q.name, q.used, q.total)
+                if outside == 1 then
+                    run.tip = run.tip .. " 1 stack in another bag."
+                elseif outside > 1 then
+                    run.tip = run.tip .. (" %d stacks in other bags."):format(outside)
+                end
             end
             if db.collapsed[self.name .. "/ammo"] then
                 run.list, run.compact, ammoFolded = inventory.GroupStacks(run.list), true, true
@@ -1822,9 +1835,14 @@ function View:Layout(warm)
         local name, count = run.prefix .. run.label, " " .. run.countStr
         local cut = Fit(name, maxW - TextWidth(count), 3)
         if cut ~= "" then return Color(cut) .. count end
-        if run.countText then
-            local short = run.prefix .. run.countStr
-            return TextWidth(short) <= maxW and short or run.countStr
+        if run.ammoFill then
+            if run.ammoLabel then
+                local labeled = run.ammoLabel .. " " .. run.ammoFill
+                if TextWidth(run.prefix .. labeled) <= maxW then return run.prefix .. labeled end
+                if TextWidth(labeled) <= maxW then return labeled end
+            end
+            local short = run.prefix .. run.ammoFill
+            return TextWidth(short) <= maxW and short or run.ammoFill
         end
         return Color(Fit(name, maxW))
     end
@@ -1847,7 +1865,12 @@ function View:Layout(warm)
         local label = run.label
         if run.color and run.color:match("^%x%x%x%x%x%x$") then label = "|cff" .. run.color .. label .. "|r" end
         run.prefix = collapsed and "+ " or ""
-        run.countStr = run.countText or ("|cff" .. (look and look.count or "8f8275") .. (run.count or #run.list) .. "|r")
+        run.countStr = "|cff" .. (look and look.count or "8f8275") .. (run.count or #run.list) .. "|r"
+        if run.ammoLabel then
+            run.countStr = run.countStr .. " · " .. run.ammoLabel .. " " .. run.ammoFill
+        elseif run.ammoFill then
+            run.countStr = run.ammoFill
+        end
         run.full = run.prefix .. label .. " " .. run.countStr
         local nameW = NameWidth(run.full)
         -- a folded category or a section heading has no items to size it: its name does
@@ -1902,6 +1925,10 @@ function View:Layout(warm)
     local gridH = max(usedH, (self.minRows or 1) * m.rowH - G)
     local f = self.frame
     f:SetWidth(WindowWidth(cols))
+    if self.narrow ~= (width < 280) then
+        self.narrow = width < 280
+        inventory.Toolbar(self)
+    end
     self.grid:SetSize(width, gridH)
     self.footer.top:ClearAllPoints()
     -- (clear of the corner grip)
@@ -2174,6 +2201,7 @@ function View:SetOpen(open)
 end
 
 function View:Closed()
+    inventory.CancelSort(self)
     if not self.active then return end
     self.active = nil
     self.similarID = nil
@@ -2232,6 +2260,8 @@ local function CreateView(name, titleText, cfg)
     self.gear:SetScript("OnClick", function(_, button)
         if button == "RightButton" then inventory.Menu(self.gear, self) else inventory.OpenTab(nil,self) end
     end)
+    self.sortButton = SmallButton(top, "Sort", 44)
+    self.sortButton:SetScript("OnClick", function() inventory.Sort(self) end)
 
     local search = CreateFrame("EditBox", name .. "SearchBox", top, "SearchBoxTemplate")
     self.search = search
@@ -2676,6 +2706,8 @@ local function BuildBankWindow()
                 local cat = s.cat
                 -- Older copies stored the displayed category, which could depend on the toggles.
                 if not saved.tiles and cat ~= "quest" then cat = CategoryOf(s.bag, info) end
+                -- copies saved up to 0.2.8 have the crates as consumables
+                if cat == "consumable" and IsTradeCrate(s.itemID) then cat = "trade" end
                 local e = MakeEntry(s.bag or 0, s.slot or i, info, Shown(cat))
                 e.inSet = s.inSet
                 tinsert(data.groups[e.cat], e)
@@ -3373,6 +3405,7 @@ local function OnEvent(_, event, ...)
     elseif event == "BANKFRAME_CLOSED" then
         if bankOpen then
             bankOpen = false
+            inventory.CancelSort(bank)
             ResetBankRetry()
             bank:SetOpen(false)
             ParkBankFrame()

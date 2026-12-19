@@ -9,6 +9,7 @@
 ## AddonCompartmentFunc: Bagkeeper_OpenSettings
 
 Organizer.lua
+Sorting.lua
 Features.lua
 Integration.lua
 Inventory.lua

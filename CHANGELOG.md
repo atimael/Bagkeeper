@@ -1,5 +1,12 @@
 # Bagkeeper
 
+## 0.2.9
+
+- Click **Sort** at the top of your bags or character bank to combine partial stacks, fill specialty bags and arrange items by category. Sorting includes hidden and collapsed categories. It keeps bags and bank separate and leaves the keyring alone. Click **Stop** to interrupt it.
+- Consumables now appear in the same order in bags and bank. Food that restores health comes first, followed by mana drinks, healing potions, mana potions, other potions and everything else. Trade goods, recipes, bags and miscellaneous items are grouped by type.
+- The Ammo heading now distinguishes the total number of stacks from the number of occupied quiver or pouch slots when you carry ammo in other bags.
+- Labelled Waylaid Crates now appear under Trade Goods, including in saved bank views.
+
 ## 0.2.8
 
 - Fixed: in the Blizzard theme, the frame's title band covered the title and the close button of the bag, bank and settings windows. Both now show.
